@@ -184,12 +184,24 @@ class _MyProjectsScreenState extends State<MyProjectsScreen> {
   bool get _isAppliedFilter => _filter == _MyProjectsFilter.applied;
 
   Future<void> _openEditor([PostModel? post]) async {
+    final wasEditing = post != null;
     final result = await context.push(
       RouteNames.createPost,
       extra: post,
     );
     if (result != null) {
       await _loadPosts();
+      if (!mounted) return;
+      if (wasEditing) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Project updated. Changes are visible immediately in My Projects.',
+            ),
+            backgroundColor: AppColors.success,
+          ),
+        );
+      }
     }
   }
 

@@ -17,6 +17,7 @@
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter/services.dart';
@@ -42,6 +43,7 @@ import '../../../data/local/dao/user_dao.dart';
 import '../../../data/models/post_model.dart';
 import '../../../data/models/user_model.dart';
 import '../../../data/remote/cloudinary_service.dart';
+import '../../../data/remote/firestore_service.dart';
 import '../../../data/remote/openai_service.dart';
 import '../../../data/remote/sync_service.dart';
 import '../../auth/bloc/auth_cubit.dart';
@@ -621,13 +623,16 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
             .contains(_FacultyMultiSelect.allFacultiesLabel)
         ? _FacultyMultiSelect.allFacultiesLabel
         : (_selectedFaculties.isEmpty ? null : _selectedFaculties.join(', '));
-    // Only project and advert posts by students need admin approval.
-    // Opportunity and group posts go live immediately regardless of role.
-    final requiresModeration = publishingUser.role == UserRole.student &&
-        (_type == 'project' || _type == 'advert');
-    final moderationStatus = requiresModeration
+    // Only newly created project/advert posts by students need moderation.
+    // For edits, preserve the previous moderation state so users see updates immediately.
+    final requiresModeration = !_isEditing &&
+      publishingUser.role == UserRole.student &&
+      (_type == 'project' || _type == 'advert');
+    final moderationStatus = _isEditing
+      ? (widget.existingPost?.moderationStatus ?? ModerationStatus.approved)
+      : (requiresModeration
         ? ModerationStatus.pending
-        : ModerationStatus.approved;
+        : ModerationStatus.approved);
 
     var post = widget.existingPost?.copyWith(
           authorId: publishingUser.id,
@@ -695,7 +700,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
           updatedAt: now,
         );
 
-    if (requiresModeration && _type == 'project') {
+    if (!_isEditing && requiresModeration && _type == 'project') {
       post = await _applyAiProjectApproval(post);
     }
 
@@ -757,21 +762,59 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
         payload: post.toMap(),
       );
 
+      var syncedThisPostRemotely = false;
+      Object? directSyncError;
+
+      // Best-effort immediate push for this edited post so user sees true cloud status.
+      if (!wasOffline) {
+        try {
+          await sl<FirestoreService>().setPost(post);
+          syncedThisPostRemotely = true;
+        } catch (error) {
+          directSyncError = error;
+          debugPrint('[CreatePost] direct post sync failed: $error');
+        }
+      }
+
       final syncResult = await sl<SyncService>().processPendingSync();
-      if (syncResult.failed == 0 && syncResult.remaining == 0) {
+      if (syncedThisPostRemotely ||
+          (syncResult.failed == 0 && syncResult.remaining == 0)) {
         return const PublishPostResult(
           savedLocally: true,
           syncedRemotely: true,
-          message: 'Post updated successfully.',
+          message:
+              'Post updated successfully. Your changes are visible immediately.',
         );
+      }
+
+      if (directSyncError != null) {
+        final text = directSyncError.toString().toLowerCase();
+        if (text.contains('permission-denied') ||
+            text.contains('permission denied')) {
+          return const PublishPostResult(
+            savedLocally: true,
+            syncedRemotely: false,
+            message:
+                'Changes saved locally. Cloud sync was denied by permissions; please sign in again and retry.',
+          );
+        }
+        if (text.contains('unauthenticated') ||
+            FirebaseAuth.instance.currentUser == null) {
+          return const PublishPostResult(
+            savedLocally: true,
+            syncedRemotely: false,
+            message:
+                'Changes saved locally. You are not authenticated for cloud sync right now; sign in again to sync.',
+          );
+        }
       }
 
       return PublishPostResult(
         savedLocally: true,
         syncedRemotely: false,
         message: wasOffline
-            ? 'Changes saved locally and will sync when you are back online.'
-            : 'Post updated. Changes will sync to the server shortly.',
+            ? 'Changes saved locally. Your edits are visible now and will sync when you are back online.'
+            : 'Post updated. Your edits are visible now and will sync to the server shortly.',
       );
     } catch (error) {
       debugPrint('Update post error: $error');
@@ -930,14 +973,21 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                                       color: active
                                           ? Colors.white
                                           : AppColors.textSecondaryLight),
-                                  const SizedBox(width: 8),
-                                  Text(label,
+                                  const SizedBox(width: 6),
+                                  Flexible(
+                                    child: Text(
+                                      label,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
                                       style: GoogleFonts.plusJakartaSans(
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w600,
-                                          color: active
-                                              ? Colors.white
-                                              : AppColors.textSecondaryLight)),
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w600,
+                                        color: active
+                                            ? Colors.white
+                                            : AppColors.textSecondaryLight,
+                                      ),
+                                    ),
+                                  ),
                                 ],
                               ),
                             ),

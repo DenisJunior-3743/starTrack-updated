@@ -5,7 +5,7 @@ import 'package:flutter/foundation.dart';
 
 class OpenAiService {
   // Separate timeouts: LLM responses can take 10-30 s for moderate prompts.
-  static const Duration _connectTimeout = Duration(seconds: 10);
+  static const Duration _connectTimeout = Duration(seconds: 4);
   static const Duration _sendTimeout = Duration(seconds: 15);
   static const Duration _receiveTimeout = Duration(seconds: 60);
 
@@ -52,9 +52,84 @@ class OpenAiService {
     defaultValue: '',
   );
 
+  static const String _functionsProjectIdFromEnv = String.fromEnvironment(
+    'FIREBASE_PROJECT_ID',
+    defaultValue: '',
+  );
+
+  static const String _disableCloudFallbackFromEnv = String.fromEnvironment(
+    'OPENAI_DISABLE_CLOUD_FALLBACK',
+    defaultValue: 'false',
+  );
+
+  static const String _chatbotAiOnlyModeFromEnv = String.fromEnvironment(
+    'OPENAI_CHATBOT_AI_ONLY',
+    defaultValue: 'false',
+  );
+
+  static const String _cloudFunctionsBaseUrlFromEnv = String.fromEnvironment(
+    'OPENAI_CLOUD_FUNCTIONS_BASE_URL',
+    defaultValue: '',
+  );
+
+  static const String _functionsRegionFromEnv = String.fromEnvironment(
+    'FIREBASE_FUNCTIONS_REGION',
+    defaultValue: 'us-central1',
+  );
+
+  static final Map<String, String> _preferredEndpointByPath =
+      <String, String>{};
+    static final Map<String, String> _lastEndpointErrorByPath =
+      <String, String>{};
+
+  static const String _localProxyLabel = 'Local Proxy';
+  static const String _cloudFunctionLabel = 'Cloud Function';
+  static const String _customProxyLabel = 'Custom Proxy';
+  static const String _unknownSourceLabel = 'Unknown';
+
   bool get isConfigured {
-    return _rerankProxyEndpoint.trim().isNotEmpty ||
-        _chatbotProxyEndpoint.trim().isNotEmpty;
+    return _rerankProxyCandidates.isNotEmpty ||
+      _chatbotProxyCandidates.isNotEmpty;
+  }
+
+  bool get chatbotAiOnlyModeEnabled {
+    return _chatbotAiOnlyModeFromEnv.toLowerCase().trim() == 'true';
+  }
+
+  String aiSourceLabelForPath(String path) {
+    final endpoint = _preferredEndpointByPath[path] ?? _configuredEndpointForPath(path);
+    if (endpoint == null || endpoint.trim().isEmpty) {
+      return _unknownSourceLabel;
+    }
+    final normalized = endpoint.toLowerCase();
+    if (normalized.contains('127.0.0.1') || normalized.contains('localhost')) {
+      return _localProxyLabel;
+    }
+    if (normalized.contains('cloudfunctions.net') ||
+        normalized.contains('.run.app')) {
+      return _cloudFunctionLabel;
+    }
+    return _customProxyLabel;
+  }
+
+  String? lastEndpointForPath(String path) {
+    return _preferredEndpointByPath[path];
+  }
+
+  String? lastErrorForPath(String path) {
+    return _lastEndpointErrorByPath[path];
+  }
+
+  String? _configuredEndpointForPath(String path) {
+    final candidates = switch (path) {
+      'openAiChatbot' => _chatbotProxyCandidates,
+      'openAiRerank' => _rerankProxyCandidates,
+      'openAiSkillPatterns' => _skillPatternProxyCandidates,
+      'openAiProjectValidation' => _projectValidationProxyCandidates,
+      _ => const <String>[],
+    };
+    if (candidates.isEmpty) return null;
+    return candidates.first;
   }
 
   Future<String?> generateJson(String prompt) async {
@@ -239,67 +314,31 @@ Skills: ${jsonEncode(skills)}
   }
 
   Future<String?> _generateJsonViaProxy(String prompt) async {
-    final endpoint = _chatbotProxyEndpoint;
-    if (endpoint.trim().isEmpty) return null;
+    final payload = await _postProxyWithFailover(
+      path: 'openAiChatbot',
+      candidates: _chatbotProxyCandidates,
+      body: <String, dynamic>{'prompt': prompt},
+    );
+    if (payload == null) return null;
 
-    try {
-      final response = await _dio.post(
-        endpoint,
-        data: <String, dynamic>{'prompt': prompt},
-        options: Options(
-          contentType: Headers.jsonContentType,
-          connectTimeout: _connectTimeout,
-          sendTimeout: _sendTimeout,
-          receiveTimeout: _receiveTimeout,
-        ),
-      );
-
-      final data = response.data;
-      if (data is Map<String, dynamic>) {
-        final content = data['content'] ?? data['raw'] ?? data['json'];
-        if (content is String && content.trim().isNotEmpty) return content;
-        if (data['answer'] != null) return jsonEncode(data);
-      }
-      if (data is Map) {
-        final map = Map<String, dynamic>.from(data);
-        final content = map['content'] ?? map['raw'] ?? map['json'];
-        if (content is String && content.trim().isNotEmpty) return content;
-        if (map['answer'] != null) return jsonEncode(map);
-      }
-      return null;
-    } catch (_) {
-      return null;
-    }
+    final content = payload['content'] ?? payload['raw'] ?? payload['json'];
+    if (content is String && content.trim().isNotEmpty) return content;
+    if (payload['answer'] != null) return jsonEncode(payload);
+    return null;
   }
 
   Future<Map<String, dynamic>?> _rankPostsViaProxy({
     required Map<String, dynamic> userProfile,
     required List<Map<String, dynamic>> posts,
   }) async {
-    final endpoint = _rerankProxyEndpoint;
-
-    try {
-      final response = await _dio.post(
-        endpoint,
-        data: <String, dynamic>{
-          'userProfile': userProfile,
-          'posts': posts,
-        },
-        options: Options(
-          contentType: Headers.jsonContentType,
-          connectTimeout: _connectTimeout,
-          sendTimeout: _sendTimeout,
-          receiveTimeout: _receiveTimeout,
-        ),
-      );
-
-      final data = response.data;
-      if (data is Map<String, dynamic>) return data;
-      if (data is Map) return Map<String, dynamic>.from(data);
-      return null;
-    } catch (_) {
-      return null;
-    }
+    return _postProxyWithFailover(
+      path: 'openAiRerank',
+      candidates: _rerankProxyCandidates,
+      body: <String, dynamic>{
+        'userProfile': userProfile,
+        'posts': posts,
+      },
+    );
   }
 
   Future<Map<String, dynamic>?> _clusterSkillsViaProxy({
@@ -307,107 +346,199 @@ Skills: ${jsonEncode(skills)}
     required String mode,
     required int maxClusters,
   }) async {
-    final endpoint = _skillPatternProxyEndpoint;
-
-    try {
-      final response = await _dio.post(
-        endpoint,
-        data: <String, dynamic>{
-          'skills': skills,
-          'mode': mode,
-          'maxClusters': maxClusters,
-        },
-        options: Options(
-          contentType: Headers.jsonContentType,
-          connectTimeout: _connectTimeout,
-          sendTimeout: _sendTimeout,
-          receiveTimeout: _receiveTimeout,
-        ),
-      );
-
-      final data = response.data;
-      if (data is Map<String, dynamic>) return data;
-      if (data is Map) return Map<String, dynamic>.from(data);
-      return null;
-    } catch (_) {
-      return null;
-    }
+    return _postProxyWithFailover(
+      path: 'openAiSkillPatterns',
+      candidates: _skillPatternProxyCandidates,
+      body: <String, dynamic>{
+        'skills': skills,
+        'mode': mode,
+        'maxClusters': maxClusters,
+      },
+    );
   }
 
   Future<Map<String, dynamic>?> _validateProjectPostViaProxy({
     required Map<String, dynamic> post,
   }) async {
-    final endpoint = _projectValidationProxyEndpoint;
+    return _postProxyWithFailover(
+      path: 'openAiProjectValidation',
+      candidates: _projectValidationProxyCandidates,
+      body: <String, dynamic>{'post': post},
+    );
+  }
 
-    try {
-      final response = await _dio.post(
-        endpoint,
-        data: <String, dynamic>{'post': post},
-        options: Options(
-          contentType: Headers.jsonContentType,
-          connectTimeout: _connectTimeout,
-          sendTimeout: _sendTimeout,
-          receiveTimeout: _receiveTimeout,
-        ),
+  List<String> get _rerankProxyCandidates => _endpointCandidates(
+        path: 'openAiRerank',
+        overrideUrl: _proxyUrlFromEnv,
+        localFallback: 'http://127.0.0.1:8787/openAiRerank',
       );
 
-      final data = response.data;
-      if (data is Map<String, dynamic>) return data;
-      if (data is Map) return Map<String, dynamic>.from(data);
-      return null;
-    } catch (_) {
-      return null;
-    }
-  }
+  List<String> get _skillPatternProxyCandidates => _endpointCandidates(
+        path: 'openAiSkillPatterns',
+        overrideUrl: _skillPatternProxyUrlFromEnv,
+        localFallback: 'http://127.0.0.1:8787/openAiSkillPatterns',
+      );
 
-  String get _rerankProxyEndpoint {
-    final fromEnv = _endpointFromBaseOrOverride(
-      overrideUrl: _proxyUrlFromEnv,
-      path: 'openAiRerank',
-    );
-    if (fromEnv.isNotEmpty) return fromEnv;
-    return 'http://127.0.0.1:8787/openAiRerank';
-  }
+  List<String> get _projectValidationProxyCandidates => _endpointCandidates(
+        path: 'openAiProjectValidation',
+        overrideUrl: _projectValidationProxyUrlFromEnv,
+        localFallback: 'http://127.0.0.1:8787/openAiProjectValidation',
+      );
 
-  String get _skillPatternProxyEndpoint {
-    final fromEnv = _endpointFromBaseOrOverride(
-      overrideUrl: _skillPatternProxyUrlFromEnv,
-      path: 'openAiSkillPatterns',
-    );
-    if (fromEnv.isNotEmpty) return fromEnv;
-    return 'http://127.0.0.1:8787/openAiSkillPatterns';
-  }
+  List<String> get _chatbotProxyCandidates => _endpointCandidates(
+        path: 'openAiChatbot',
+        overrideUrl: _chatbotProxyUrlFromEnv,
+        localFallback: 'http://127.0.0.1:8787/openAiChatbot',
+      );
 
-  String get _projectValidationProxyEndpoint {
-    final fromEnv = _endpointFromBaseOrOverride(
-      overrideUrl: _projectValidationProxyUrlFromEnv,
-      path: 'openAiProjectValidation',
-    );
-    if (fromEnv.isNotEmpty) return fromEnv;
-    return 'http://127.0.0.1:8787/openAiProjectValidation';
-  }
-
-  String get _chatbotProxyEndpoint {
-    final fromEnv = _endpointFromBaseOrOverride(
-      overrideUrl: _chatbotProxyUrlFromEnv,
-      path: 'openAiChatbot',
-    );
-    if (fromEnv.isNotEmpty) return fromEnv;
-    return 'http://127.0.0.1:8787/openAiChatbot';
-  }
-
-  String _endpointFromBaseOrOverride({
-    required String overrideUrl,
+  List<String> _endpointCandidates({
     required String path,
+    required String overrideUrl,
+    required String localFallback,
   }) {
-    final override = overrideUrl.trim();
-    if (override.isNotEmpty) return override;
+    final endpoints = <String>[];
 
+    final override = overrideUrl.trim();
+    if (override.isNotEmpty) endpoints.add(override);
+
+    final fromBase = _endpointFromBase(path: path);
+    if (fromBase.isNotEmpty) endpoints.add(fromBase);
+
+    final cloud = _cloudFunctionEndpoint(path: path);
+    if (cloud.isNotEmpty) endpoints.add(cloud);
+
+    endpoints.add(localFallback);
+
+    return endpoints
+        .map((item) => item.trim())
+        .where((item) => item.isNotEmpty)
+        .toSet()
+        .toList(growable: false);
+  }
+
+  String _endpointFromBase({required String path}) {
     final base = _proxyBaseUrlFromEnv.trim();
     if (base.isEmpty) return '';
     final normalizedBase =
         base.endsWith('/') ? base.substring(0, base.length - 1) : base;
     return '$normalizedBase/$path';
+  }
+
+  String _cloudFunctionEndpoint({required String path}) {
+    final disableCloud =
+        _disableCloudFallbackFromEnv.toLowerCase().trim() == 'true';
+    if (disableCloud) return '';
+
+    final explicitBase = _cloudFunctionsBaseUrlFromEnv.trim();
+    if (explicitBase.isNotEmpty) {
+      final normalized = explicitBase.endsWith('/')
+          ? explicitBase.substring(0, explicitBase.length - 1)
+          : explicitBase;
+      return '$normalized/$path';
+    }
+
+    final projectId = _functionsProjectIdFromEnv.trim();
+    final region = _functionsRegionFromEnv.trim();
+    if (projectId.isEmpty || region.isEmpty) return '';
+    return 'https://$region-$projectId.cloudfunctions.net/$path';
+  }
+
+  Future<Map<String, dynamic>?> _postProxyWithFailover({
+    required String path,
+    required List<String> candidates,
+    required Map<String, dynamic> body,
+  }) async {
+    if (candidates.isEmpty) return null;
+
+    final preferred = _preferredEndpointByPath[path];
+    final ordered = <String>[
+      if (preferred != null && candidates.contains(preferred)) preferred,
+      ...candidates.where((endpoint) => endpoint != preferred),
+    ];
+
+    Object? lastError;
+    for (final endpoint in ordered) {
+      try {
+        final response = await _dio.post(
+          endpoint,
+          data: body,
+          options: Options(
+            contentType: Headers.jsonContentType,
+            connectTimeout: _connectTimeout,
+            sendTimeout: _sendTimeout,
+            receiveTimeout: _receiveTimeout,
+          ),
+        );
+
+        final data = response.data;
+        final map = _asMap(data);
+        if (map == null) continue;
+
+        if (!_isSuccessfulProxyPayload(path: path, payload: map)) {
+          _lastEndpointErrorByPath[path] =
+              'invalid_payload:${map['error'] ?? map['status'] ?? 'unknown'}';
+          if (kDebugMode) {
+            debugPrint(
+              '[OpenAI] endpoint $endpoint rejected payload for $path: '
+              '${map['error'] ?? map['status'] ?? 'invalid_payload'}',
+            );
+          }
+          continue;
+        }
+
+        _preferredEndpointByPath[path] = endpoint;
+        _lastEndpointErrorByPath.remove(path);
+        return map;
+      } catch (error) {
+        lastError = error;
+        _lastEndpointErrorByPath[path] = error.toString();
+      }
+    }
+
+    if (kDebugMode && lastError != null) {
+      debugPrint(
+        '[OpenAI] all endpoints failed for $path: $lastError',
+      );
+    }
+    return null;
+  }
+
+  Map<String, dynamic>? _asMap(Object? data) {
+    if (data is Map<String, dynamic>) return data;
+    if (data is Map) return Map<String, dynamic>.from(data);
+    return null;
+  }
+
+  bool _isSuccessfulProxyPayload({
+    required String path,
+    required Map<String, dynamic> payload,
+  }) {
+    final errorText = payload['error']?.toString().trim() ?? '';
+
+    switch (path) {
+      case 'openAiChatbot':
+        final content = payload['content'] ?? payload['raw'] ?? payload['json'];
+        final hasContent = content is String && content.trim().isNotEmpty;
+        final hasAnswer = payload['answer'] != null;
+        return (hasContent || hasAnswer) && errorText.isEmpty;
+
+      case 'openAiRerank':
+        final ranking = payload['ranking'];
+        return ranking is List && ranking.isNotEmpty && errorText.isEmpty;
+
+      case 'openAiSkillPatterns':
+        final clusters = payload['clusters'];
+        return clusters is List && clusters.isNotEmpty && errorText.isEmpty;
+
+      case 'openAiProjectValidation':
+        final decision = payload['decision']?.toString().trim() ?? '';
+        final scores = payload['scores'];
+        final hasScores = scores is Map && scores.isNotEmpty;
+        return (decision.isNotEmpty || hasScores) && errorText.isEmpty;
+
+      default:
+        return errorText.isEmpty;
+    }
   }
 
   bool _hasRankingRows(Map<String, dynamic>? payload) {

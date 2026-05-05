@@ -2302,6 +2302,7 @@ class SyncService {
     try {
       await postRef.update({
         'view_count': FieldValue.increment(1),
+        'viewCount': FieldValue.increment(1),
         'updated_at': FieldValue.serverTimestamp(),
       });
       _uplinkTrace('VIEW_COUNT_INCREMENTED', details: {

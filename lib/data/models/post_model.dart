@@ -289,11 +289,11 @@ class PostModel extends Equatable {
           : j['ai_reviewed_at'] != null
               ? DateTime.tryParse(j['ai_reviewed_at'].toString())
               : null,
-      likeCount: toInt(j['likeCount'] ?? j['like_count']),
-      dislikeCount: toInt(j['dislikeCount'] ?? j['dislike_count']),
-      commentCount: toInt(j['commentCount'] ?? j['comment_count']),
+      likeCount: toInt(j['like_count'] ?? j['likeCount']),
+      dislikeCount: toInt(j['dislike_count'] ?? j['dislikeCount']),
+      commentCount: toInt(j['comment_count'] ?? j['commentCount']),
       shareCount: toInt(j['shareCount'] ?? j['share_count']),
-      viewCount: toInt(j['viewCount'] ?? j['view_count']),
+      viewCount: toInt(j['view_count'] ?? j['viewCount']),
       isArchived: toBool(j['isArchived'] ?? j['is_archived']),
       isLikedByMe: toBool(j['isLikedByMe'] ?? j['is_liked_by_me']),
       isDislikedByMe: toBool(j['isDislikedByMe'] ?? j['is_disliked_by_me']),

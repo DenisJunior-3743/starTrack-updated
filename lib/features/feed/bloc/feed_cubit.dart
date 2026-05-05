@@ -974,7 +974,7 @@ class FeedCubit extends Cubit<FeedState> {
         lecturerRatingsByPost: postRatingSignals.lecturerRatings,
         studentRatingsByPost: postRatingSignals.studentRatings,
         commentSnippetsByPost: commentSnippetsByPost,
-        allowProxyFallback: false,
+        allowProxyFallback: true,
       );
       ranked = hybrid.posts;
       hybridDiagnostics = hybrid.diagnostics;

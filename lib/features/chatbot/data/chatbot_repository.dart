@@ -40,6 +40,46 @@ class ChatbotRepository {
       );
     }
 
+    final strictAiMode = _openAiService?.chatbotAiOnlyModeEnabled ?? true;
+    final aiReady = _openAiService?.isConfigured == true;
+    if (strictAiMode && !aiReady) {
+      return const ChatbotResponse(
+        answer:
+            'AI is currently unavailable for this request. Please confirm the local proxy is running and OpenAI key is configured, then try again.',
+        source: ChatbotSource.ai,
+        confidence: 0.0,
+      );
+    }
+
+    final aiResponse = await _tryAiAnswer(
+      question: query,
+      isGuest: isGuest,
+      role: role,
+      conversation: conversation ?? const <ChatbotMessage>[],
+      learnedExamples: learnedExamples,
+      behaviorContext: behaviorContext,
+    );
+    if (aiResponse != null) {
+      return aiResponse;
+    }
+
+    final aiOnlyMode = strictAiMode && aiReady;
+    if (aiOnlyMode) {
+      final reason = _openAiService?.lastErrorForPath('openAiChatbot') ?? '';
+      final isConnectionRefused = reason.toLowerCase().contains('connection') ||
+          reason.toLowerCase().contains('refused') ||
+          reason.toLowerCase().contains('socketexception');
+      final hint = isConnectionRefused
+          ? 'The local AI proxy is not running. Start it with the "Run Web With AI" or "Run Android With AI" task in VS Code, then try again.'
+          : 'The AI service did not respond. Make sure the local proxy is running and your OpenAI key is valid, then try again.';
+      final debugSuffix = reason.isNotEmpty ? '\n\nDebug: $reason' : '';
+      return ChatbotResponse(
+        answer: '$hint$debugSuffix',
+        source: ChatbotSource.ai,
+        confidence: 0.0,
+      );
+    }
+
     if (_isGreeting(normalized)) {
       final greetingReply = _greetingResponse(role: role, isGuest: isGuest);
       return ChatbotResponse(
@@ -93,18 +133,6 @@ class ChatbotRepository {
           limit: 3,
         ).map((entry) => entry.question).toList(growable: false),
       );
-    }
-
-    final aiResponse = await _tryAiAnswer(
-      question: query,
-      isGuest: isGuest,
-      role: role,
-      conversation: conversation ?? const <ChatbotMessage>[],
-      learnedExamples: learnedExamples,
-      behaviorContext: behaviorContext,
-    );
-    if (aiResponse != null) {
-      return aiResponse;
     }
 
     final topFaqQuestions =
@@ -355,53 +383,198 @@ Return ONLY valid JSON:
 RESPOND WITH ONLY THE JSON. NO EXTRA TEXT.
 ''';
 
+    final compactFirstPrompt = '''
+Return JSON only:
+{
+  "answer": "1-5 sentence helpful answer for MUST StarTrack user question",
+  "confidence": 0.0-1.0,
+  "followUps": ["next question"],
+  "actions": [{"label": "Button label", "route": "/route"}]
+}
+
+Context:
+- role: ${role ?? 'student'}
+- is_guest: $isGuest
+- routes: ${_knownRoutes.take(120).toList(growable: false)}
+- top_faq: ${jsonEncode(faqPayload.take(4).toList(growable: false))}
+- top_docs: ${jsonEncode(projectSearchResults.take(2).toList(growable: false))}
+- question: $question
+''';
+
     try {
-      final raw = await openAi
+      final compactFirstRaw = await openAi
+          .generateJson(compactFirstPrompt)
+          .timeout(const Duration(seconds: 35));
+      final compactFirstResponse = _decodeAiChatbotResponse(compactFirstRaw);
+      if (compactFirstResponse != null) {
+        return compactFirstResponse;
+      }
+    } catch (_) {
+      // Continue to richer prompts as secondary fallback.
+    }
+
+    try {
+      final primaryRaw = await openAi
           .generateJson(prompt)
           .timeout(const Duration(seconds: 45));
-      if (raw == null || raw.trim().isEmpty) return null;
-
-      final decoded = jsonDecode(raw);
-      if (decoded is! Map<String, dynamic>) return null;
-
-      final answer = decoded['answer']?.toString().trim() ?? '';
-      if (answer.isEmpty) return null;
-
-      final confidence = (decoded['confidence'] as num?)?.toDouble() ?? 0.45;
-
-      final followUpsRaw = decoded['followUps'];
-      final followUps = followUpsRaw is List
-          ? followUpsRaw
-              .map((e) => e.toString().trim())
-              .where((e) => e.isNotEmpty)
-              .take(4)
-              .toList(growable: false)
-          : const <String>[];
-
-      final actionsRaw = decoded['actions'];
-      final actions = <ChatbotAction>[];
-      if (actionsRaw is List) {
-        for (final item in actionsRaw) {
-          if (item is! Map) continue;
-          final map = Map<String, dynamic>.from(item);
-          final label = map['label']?.toString().trim() ?? '';
-          final route = map['route']?.toString().trim() ?? '';
-          if (label.isEmpty || route.isEmpty) continue;
-          if (!_knownRoutes.contains(route)) continue;
-          actions.add(ChatbotAction(label: label, route: route));
-        }
+      final primaryResponse = _decodeAiChatbotResponse(primaryRaw);
+      if (primaryResponse != null) {
+        return primaryResponse;
       }
+    } catch (_) {
+      // Continue to compact retry instead of dropping directly to local fallback.
+    }
 
-      return ChatbotResponse(
-        answer: answer,
-        source: ChatbotSource.ai,
-        confidence: confidence.clamp(0.0, 1.0),
-        actions: actions,
-        followUps: followUps,
-      );
+    // Retry with a compact prompt to survive malformed/oversized primary payloads.
+    final compactPrompt = '''
+Return JSON only:
+{
+  "answer": "1-5 sentence helpful answer for MUST StarTrack user question",
+  "confidence": 0.0-1.0,
+  "followUps": ["next question"],
+  "actions": [{"label": "Button label", "route": "/route"}]
+}
+
+Context:
+- role: ${role ?? 'student'}
+- is_guest: $isGuest
+- routes: ${_knownRoutes.take(120).toList(growable: false)}
+- top_faq: ${jsonEncode(faqPayload.take(4).toList(growable: false))}
+- top_docs: ${jsonEncode(projectSearchResults.take(2).toList(growable: false))}
+- question: $question
+''';
+
+  try {
+      final retryRaw = await openAi
+          .generateJson(compactPrompt)
+          .timeout(const Duration(seconds: 35));
+      return _decodeAiChatbotResponse(retryRaw);
     } catch (_) {
       return null;
     }
+  }
+
+  ChatbotResponse? _decodeAiChatbotResponse(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return null;
+
+    final decoded = _decodeAiPayloadMap(raw);
+    if (decoded == null) return null;
+
+    final answer = _extractBestAiAnswer(decoded);
+    if (answer.isEmpty) return null;
+
+    final confidence = (decoded['confidence'] as num?)?.toDouble() ?? 0.45;
+
+    final followUpsRaw = decoded['followUps'];
+    final followUps = followUpsRaw is List
+        ? followUpsRaw
+            .map((e) => e.toString().trim())
+            .where((e) => e.isNotEmpty)
+            .take(4)
+            .toList(growable: false)
+        : const <String>[];
+
+    final actionsRaw = decoded['actions'];
+    final actions = <ChatbotAction>[];
+    if (actionsRaw is List) {
+      for (final item in actionsRaw) {
+        if (item is! Map) continue;
+        final map = Map<String, dynamic>.from(item);
+        final label = map['label']?.toString().trim() ?? '';
+        final route = map['route']?.toString().trim() ?? '';
+        if (label.isEmpty || route.isEmpty) continue;
+        if (!_knownRoutes.contains(route)) continue;
+        actions.add(ChatbotAction(label: label, route: route));
+      }
+    }
+
+    return ChatbotResponse(
+      answer: answer,
+      source: ChatbotSource.ai,
+      confidence: confidence.clamp(0.0, 1.0),
+      actions: actions,
+      followUps: followUps,
+    );
+  }
+
+  String _extractBestAiAnswer(Map<String, dynamic> decoded) {
+    final direct = [
+      decoded['answer'],
+      decoded['response'],
+      decoded['content'],
+      decoded['message'],
+      decoded['text'],
+    ].map((v) => v?.toString().trim() ?? '').firstWhere(
+          (text) => text.isNotEmpty,
+          orElse: () => '',
+        );
+    if (direct.isNotEmpty) return direct;
+
+    String best = '';
+    decoded.forEach((_, value) {
+      final text = value?.toString().trim() ?? '';
+      if (text.length > best.length && text.length > 16) {
+        best = text;
+      }
+    });
+    return best;
+  }
+
+  Map<String, dynamic>? _decodeAiPayloadMap(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return null;
+
+    try {
+      final direct = jsonDecode(trimmed);
+      if (direct is Map<String, dynamic>) return direct;
+      if (direct is Map) return Map<String, dynamic>.from(direct);
+    } catch (_) {
+      // Continue with defensive extraction.
+    }
+
+    final deFenced = _stripCodeFences(trimmed);
+    try {
+      final parsed = jsonDecode(deFenced);
+      if (parsed is Map<String, dynamic>) return parsed;
+      if (parsed is Map) return Map<String, dynamic>.from(parsed);
+    } catch (_) {
+      // Continue with object extraction.
+    }
+
+    final firstObject = _extractFirstJsonObject(deFenced);
+    if (firstObject == null) return null;
+    try {
+      final parsed = jsonDecode(firstObject);
+      if (parsed is Map<String, dynamic>) return parsed;
+      if (parsed is Map) return Map<String, dynamic>.from(parsed);
+    } catch (_) {
+      return null;
+    }
+    return null;
+  }
+
+  String _stripCodeFences(String input) {
+    final trimmed = input.trim();
+    if (!trimmed.startsWith('```')) return trimmed;
+    final withoutStart =
+        trimmed.replaceFirst(RegExp(r'^```[a-zA-Z0-9_-]*\\s*'), '');
+    return withoutStart.replaceFirst(RegExp(r'\\s*```$'), '').trim();
+  }
+
+  String? _extractFirstJsonObject(String input) {
+    final start = input.indexOf('{');
+    if (start < 0) return null;
+
+    var depth = 0;
+    for (var i = start; i < input.length; i++) {
+      final ch = input[i];
+      if (ch == '{') depth += 1;
+      if (ch == '}') depth -= 1;
+      if (depth == 0) {
+        return input.substring(start, i + 1);
+      }
+    }
+    return null;
   }
 
   _FaqMatch? _bestFaqMatch(String normalizedQuery) {

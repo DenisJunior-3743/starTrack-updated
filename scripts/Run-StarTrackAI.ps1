@@ -41,7 +41,7 @@ function Get-ProxyProcessIds {
   return $processIds | Select-Object -Unique
 }
 
-function Ensure-Proxy {
+function Start-ProxyIfNeeded {
   if (Test-ProxyReady) {
     Write-Step "Local AI proxy already running at $(Get-ProxyBaseUrl)"
     return
@@ -165,33 +165,59 @@ function Invoke-ProxyPost([string]$Path, [hashtable]$Payload) {
   return Invoke-RestMethod -Method Post -Uri "$(Get-ProxyBaseUrl)/$Path" -ContentType 'application/json' -Body $json -TimeoutSec 120
 }
 
+function Invoke-ProxyPostSafe([string]$Path, [hashtable]$Payload) {
+  try {
+    return @{ ok = $true; data = (Invoke-ProxyPost $Path $Payload) }
+  } catch {
+    $status = if ($_.Exception.Response) { [int]$_.Exception.Response.StatusCode } else { -1 }
+    $details = if ($_.ErrorDetails -and $_.ErrorDetails.Message) {
+      $_.ErrorDetails.Message
+    } else {
+      $_.Exception.Message
+    }
+    return @{ ok = $false; status = $status; details = $details }
+  }
+}
+
 function Test-AiEndpoints {
-  Ensure-Proxy
+  Start-ProxyIfNeeded
   $health = Invoke-RestMethod -Method Get -Uri (Get-ProxyHealthUrl) -TimeoutSec 8
   Write-Step "health ok=$($health.ok)"
 
-  $rerank = Invoke-ProxyPost 'openAiRerank' @{
+  $rerank = Invoke-ProxyPostSafe 'openAiRerank' @{
     userProfile = @{ role = 'student'; skills = @('flutter', 'firebase') }
     posts = @(
       @{ id = 'p1'; title = 'Flutter Firebase app'; skills = @('flutter', 'firebase'); type = 'project' },
       @{ id = 'p2'; title = 'Agriculture report'; skills = @('agriculture'); type = 'project' }
     )
   }
-  Write-Step "openAiRerank rows=$($rerank.ranking.Count)"
+  if ($rerank.ok) {
+    Write-Step "openAiRerank rows=$($rerank.data.ranking.Count)"
+  } else {
+    Write-Step "openAiRerank failed status=$($rerank.status) details=$($rerank.details)"
+  }
 
-  $skills = Invoke-ProxyPost 'openAiSkillPatterns' @{
+  $skills = Invoke-ProxyPostSafe 'openAiSkillPatterns' @{
     skills = @('flutter', 'firebase', 'react', 'python', 'machine learning')
     mode = 'local-test'
     maxClusters = 4
   }
-  Write-Step "openAiSkillPatterns clusters=$($skills.clusters.Count)"
+  if ($skills.ok) {
+    Write-Step "openAiSkillPatterns clusters=$($skills.data.clusters.Count)"
+  } else {
+    Write-Step "openAiSkillPatterns failed status=$($skills.status) details=$($skills.details)"
+  }
 
-  $chatbot = Invoke-ProxyPost 'openAiChatbot' @{
+  $chatbot = Invoke-ProxyPostSafe 'openAiChatbot' @{
     prompt = 'Return JSON {"answer": string}. Answer briefly: what is MUST StarTrack?'
   }
-  Write-Step "openAiChatbot contentChars=$($chatbot.content.Length)"
+  if ($chatbot.ok) {
+    Write-Step "openAiChatbot contentChars=$($chatbot.data.content.Length)"
+  } else {
+    Write-Step "openAiChatbot failed status=$($chatbot.status) details=$($chatbot.details)"
+  }
 
-  $validation = Invoke-ProxyPost 'openAiProjectValidation' @{
+  $validation = Invoke-ProxyPostSafe 'openAiProjectValidation' @{
     post = @{
       id = 'local-test-project'
       type = 'project'
@@ -205,22 +231,49 @@ function Test-AiEndpoints {
       contentValidationAnswers = @{ academicPurpose = 'Applied IoT learning project'; methods = 'Prototype, sensor testing, and field observations' }
     }
   }
-  Write-Step "openAiProjectValidation decision=$($validation.decision) confidence=$($validation.confidence)"
+  if ($validation.ok) {
+    Write-Step "openAiProjectValidation decision=$($validation.data.decision) confidence=$($validation.data.confidence)"
+  } else {
+    Write-Step "openAiProjectValidation failed status=$($validation.status) details=$($validation.details)"
+  }
+}
+
+function Get-OpenAiApiKey {
+  $candidates = @(
+    (Join-Path $ProjectRoot 'Open API.txt'),
+    (Join-Path $ProjectRoot '.env')
+  )
+  foreach ($candidate in $candidates) {
+    if (-not (Test-Path $candidate)) { continue }
+    $raw = Get-Content $candidate -Raw -ErrorAction SilentlyContinue
+    if ([string]::IsNullOrWhiteSpace($raw)) { continue }
+    $match = [regex]::Match($raw.Trim(), 'sk-[A-Za-z0-9_\-]{20,}')
+    if ($match.Success) { return $match.Value.Trim() }
+    $trimmed = $raw.Trim()
+    if ($trimmed -match '^sk-') { return $trimmed }
+  }
+  return ''
 }
 
 $proxyBase = Get-ProxyBaseUrl
+$openAiKey = Get-OpenAiApiKey
 $commonDefines = @(
   "--dart-define=OPENAI_PROXY_BASE_URL=$proxyBase",
-  "--dart-define=FIREBASE_PROJECT_ID=star-track-4ba2b"
+  "--dart-define=OPENAI_DISABLE_CLOUD_FALLBACK=true",
+  "--dart-define=OPENAI_CHATBOT_AI_ONLY=false"
 )
+if (-not [string]::IsNullOrWhiteSpace($openAiKey)) {
+  $commonDefines += "--dart-define=OPENAI_API_KEY=$openAiKey"
+  Write-Step 'OpenAI key loaded - direct API fallback enabled if proxy is unreachable.'
+}
 
 switch ($Mode) {
   'proxy' {
-    Ensure-Proxy
+    Start-ProxyIfNeeded
     Write-Step "Proxy only mode. AI endpoints are under $proxyBase"
   }
   'prepare-android' {
-    Ensure-Proxy
+    Start-ProxyIfNeeded
     Enable-AndroidReverse
     Write-Step "Android AI is prepared. Use proxy base $proxyBase in Flutter defines."
   }
@@ -231,43 +284,43 @@ switch ($Mode) {
     Test-AiEndpoints
   }
   'web' {
-    Ensure-Proxy
+    Start-ProxyIfNeeded
     $flutterArgs = @('run', '-d', 'chrome') + $commonDefines
     Invoke-Flutter $flutterArgs
   }
   'android' {
-    Ensure-Proxy
+    Start-ProxyIfNeeded
     Enable-AndroidReverse
     $targetDevice = if ([string]::IsNullOrWhiteSpace($Device)) { 'android' } else { $Device }
     $flutterArgs = @('run', '-d', $targetDevice) + $commonDefines
     Invoke-Flutter $flutterArgs
   }
   'apk-debug' {
-    Ensure-Proxy
+    Start-ProxyIfNeeded
     Enable-AndroidReverse
     $flutterArgs = @('build', 'apk', '--debug') + $commonDefines
     Invoke-Flutter $flutterArgs
     Write-Step "Built a local-proxy debug APK at build\app\outputs\flutter-apk\app-debug.apk"
   }
   'debug' {
-    Ensure-Proxy
+    Start-ProxyIfNeeded
     Enable-AndroidReverse
     $flutterArgs = @('build', 'apk', '--debug') + $commonDefines
     Invoke-Flutter $flutterArgs
     Write-Step "Built a local-proxy debug APK at build\app\outputs\flutter-apk\app-debug.apk"
   }
   'apk-local' {
-    Ensure-Proxy
+    Start-ProxyIfNeeded
     Enable-AndroidReverse
     $flutterArgs = @('build', 'apk', '--release') + $commonDefines
     Invoke-Flutter $flutterArgs
-    Write-Step "Built a local-proxy release APK. Keep USB debugging + adb reverse active while testing local AI."
+    Write-Step 'Built a local-proxy release APK. Keep USB debugging + adb reverse active while testing local AI.'
   }
   'release-local' {
-    Ensure-Proxy
+    Start-ProxyIfNeeded
     Enable-AndroidReverse
     $flutterArgs = @('build', 'apk', '--release') + $commonDefines
     Invoke-Flutter $flutterArgs
-    Write-Step "Built a local-proxy release APK. Keep USB debugging + adb reverse active while testing local AI."
+    Write-Step 'Built a local-proxy release APK. Keep USB debugging + adb reverse active while testing local AI.'
   }
 }

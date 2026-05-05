@@ -75,6 +75,7 @@ class _AiNudgesScreenState extends State<AiNudgesScreen> {
       recentlyViewedCategories: recentCategories,
       recentSearchTerms: recentSearchTerms,
       commentSnippetsByPost: commentSnippetsByPost,
+      allowProxyFallback: true,
     );
     final topOpportunity =
         rankedOpportunities.isNotEmpty ? rankedOpportunities.first.post : null;

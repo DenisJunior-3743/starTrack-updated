@@ -10,7 +10,8 @@ Future<String?> loadOpenAiApiKeyFromProjectFileImpl() async {
     final envFile = File(path);
     if (!await envFile.exists()) continue;
     final raw = await envFile.readAsString();
-    final parsed = _readEnvValue(raw, 'OPENAI_API_KEY');
+    final parsed = _readEnvValue(raw, 'OPENAI_API_KEY') ??
+        _extractOpenAiKeyFromText(raw);
     if (parsed != null && parsed.isNotEmpty) {
       return parsed;
     }
@@ -26,7 +27,7 @@ Future<String?> loadOpenAiApiKeyFromProjectFileImpl() async {
     final file = File(path);
     if (!await file.exists()) continue;
     final raw = await file.readAsString();
-    final key = raw.trim();
+    final key = _extractOpenAiKeyFromText(raw) ?? raw.trim();
     if (key.isNotEmpty) return key;
   }
 
@@ -62,4 +63,28 @@ String? _readEnvValue(String envRaw, String key) {
     return value.trim();
   }
   return null;
+}
+
+String? _extractOpenAiKeyFromText(String raw) {
+  final assigned = RegExp(r'^\s*OPENAI_API_KEY\s*=\s*(.+?)\s*$', multiLine: true)
+      .firstMatch(raw);
+  if (assigned != null) {
+    var value = assigned.group(1)?.trim();
+    if (value != null && value.length >= 2) {
+      final startsWithDouble = value.startsWith('"');
+      final endsWithDouble = value.endsWith('"');
+      final startsWithSingle = value.startsWith("'");
+      final endsWithSingle = value.endsWith("'");
+      if ((startsWithDouble && endsWithDouble) ||
+          (startsWithSingle && endsWithSingle)) {
+        value = value.substring(1, value.length - 1).trim();
+      }
+    }
+    if (value != null && value.startsWith('sk-')) {
+      return value;
+    }
+  }
+
+  final loose = RegExp(r'\bsk-[A-Za-z0-9_-]{20,}\b').firstMatch(raw);
+  return loose?.group(0);
 }

@@ -76,8 +76,8 @@ class _GlobalStudentRanksScreenState extends State<GlobalStudentRanksScreen> {
   static const int _studentLoadLimit = 5000;
   static const int _projectSignalLimit = 800;
   static const int _localProjectSignalLimit = 320;
-  static const int _commentSignalPostLimit = 160;
   static const Duration _signalLoadTimeout = Duration(seconds: 10);
+  static const Duration _aiSignalLoadTimeout = Duration(seconds: 45);
 
   final _firestore = sl<FirestoreService>();
   final _userDao = sl<UserDao>();
@@ -217,20 +217,15 @@ class _GlobalStudentRanksScreenState extends State<GlobalStudentRanksScreen> {
     required Map<String, int> followerCounts,
     required Map<String, double> commentSentimentByStudent,
   }) {
-    final projectsByAuthor = <String, List<PostModel>>{};
-    for (final project in projectPosts) {
-      final authorId = project.authorId.trim();
-      if (authorId.isEmpty) continue;
-      projectsByAuthor.putIfAbsent(authorId, () => <PostModel>[]).add(project);
-    }
-
     return users
         .map(
           (user) => _RankedUser(
             user: user,
             baseScore: _baseScoreFor(
               user,
-              projectPosts: projectsByAuthor[user.id] ?? const <PostModel>[],
+              // Pass the full project universe so each student's score is
+              // computed from a portfolio context, not a pre-sliced subset.
+              projectPosts: projectPosts,
               followerCounts: followerCounts,
               commentSentimentByStudent: commentSentimentByStudent,
             ),
@@ -437,7 +432,7 @@ class _GlobalStudentRanksScreenState extends State<GlobalStudentRanksScreen> {
         commentSnippetsByPost: commentSnippets,
       ),
       const <String, double>{},
-      timeout: _signalLoadTimeout,
+      timeout: _aiSignalLoadTimeout,
     );
     if (!mounted || loadVersion != _loadVersion) return;
 
@@ -468,12 +463,9 @@ class _GlobalStudentRanksScreenState extends State<GlobalStudentRanksScreen> {
   }
 
   List<PostModel> _commentSignalProjects(List<PostModel> projectPosts) {
-    final withComments = projectPosts
-        .where((post) => post.commentCount > 0)
-        .take(_commentSignalPostLimit)
-        .toList(growable: false);
-    if (withComments.isNotEmpty) return withComments;
-    return projectPosts.take(_commentSignalPostLimit).toList(growable: false);
+    // Use the full project pool for ranking signal refresh so the leaderboard
+    // reflects total portfolio context even when comment-bearing posts are few.
+    return projectPosts;
   }
 
   bool _isEligibleStudent(UserModel user) {
@@ -531,7 +523,7 @@ class _GlobalStudentRanksScreenState extends State<GlobalStudentRanksScreen> {
     try {
       final remote = await _firestore.getRecentCommentSnippetsForPosts(
         postIds: postIds,
-        perPost: 3,
+        perPost: 5,
       );
       if (remote.isNotEmpty) return remote;
     } catch (_) {
@@ -543,7 +535,7 @@ class _GlobalStudentRanksScreenState extends State<GlobalStudentRanksScreen> {
     try {
       final local = await _commentDao.getRecentCommentSnippetsForPosts(
         postIds,
-        perPostLimit: 3,
+        perPostLimit: 5,
       );
       debugPrint(
         '[MobileGlobalRank] local comment fallback postCount=${local.length}',
@@ -606,14 +598,28 @@ class _GlobalStudentRanksScreenState extends State<GlobalStudentRanksScreen> {
           _selectedFaculty == 'All Faculties' || faculty == _selectedFaculty;
       return facultyOk;
     }).map((row) {
-      return _RankedResult(user: row.user, points: _pointsFor(row), rank: 0);
+      return _RankedResult(
+        user: row.user,
+        baseScore: row.baseScore,
+        points: _pointsFor(row),
+        rank: 0,
+      );
     }).toList()
-      ..sort((a, b) => b.points.compareTo(a.points));
+      ..sort((a, b) {
+        final scoreCompare = b.baseScore.compareTo(a.baseScore);
+        if (scoreCompare != 0) return scoreCompare;
+
+        final pointsCompare = b.points.compareTo(a.points);
+        if (pointsCompare != 0) return pointsCompare;
+
+        return b.user.updatedAt.compareTo(a.user.updatedAt);
+      });
 
     return List<_RankedResult>.generate(
       filtered.length,
       (index) => _RankedResult(
         user: filtered[index].user,
+        baseScore: filtered[index].baseScore,
         points: filtered[index].points,
         rank: index + 1,
       ),
@@ -1968,11 +1974,13 @@ class _RankedUser {
 
 class _RankedResult {
   final UserModel user;
+  final double baseScore;
   final int points;
   final int rank;
 
   const _RankedResult({
     required this.user,
+    required this.baseScore,
     required this.points,
     required this.rank,
   });

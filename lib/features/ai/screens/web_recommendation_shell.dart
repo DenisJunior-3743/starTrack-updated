@@ -921,7 +921,7 @@ class _WebRecommendationDashboardState
       if (filtered.isEmpty) {
         _selectedUserId = null;
       } else if (!filtered.any((user) => user.id == _selectedUserId)) {
-        _selectedUserId = null;
+        _selectedUserId = filtered.first.id;
       }
     });
     unawaited(_recompute());
@@ -931,6 +931,109 @@ class _WebRecommendationDashboardState
     setState(() {
       _selectedUserId = user.id;
       _activeSection = _DashboardSection.studentLab;
+    });
+    unawaited(_recompute());
+  }
+
+  Future<void> _openTopBarStudentPicker() async {
+    final candidates = _visibleStudents.isNotEmpty ? _visibleStudents : _users;
+    if (candidates.isEmpty) return;
+
+    final selectedId = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (context) {
+        var query = '';
+        return StatefulBuilder(
+          builder: (context, setModalState) {
+            final filtered = candidates.where((user) {
+              final needle = query.trim().toLowerCase();
+              if (needle.isEmpty) return true;
+              final name = _displayName(user).toLowerCase();
+              final email = user.email.toLowerCase();
+              final faculty = (user.profile?.faculty ?? '').toLowerCase();
+              return name.contains(needle) ||
+                  email.contains(needle) ||
+                  faculty.contains(needle);
+            }).toList(growable: false);
+
+            return SafeArea(
+              child: Container(
+                margin: const EdgeInsets.all(12),
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: AppColors.borderLight),
+                ),
+                child: SizedBox(
+                  height: 460,
+                  child: Column(
+                    children: [
+                      TextField(
+                        onChanged: (value) {
+                          setModalState(() => query = value);
+                        },
+                        decoration: InputDecoration(
+                          hintText: 'Search student...',
+                          prefixIcon: const Icon(Icons.search_rounded, size: 18),
+                          isDense: true,
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Expanded(
+                        child: ListView.separated(
+                          itemCount: filtered.length,
+                          separatorBuilder: (_, __) =>
+                              const Divider(height: 1, color: AppColors.borderLight),
+                          itemBuilder: (context, index) {
+                            final user = filtered[index];
+                            final active = user.id == _selectedUserId;
+                            return ListTile(
+                              onTap: () => Navigator.of(context).pop(user.id),
+                              leading: _UserAvatar(user: user, radius: 14),
+                              title: Text(
+                                _displayName(user),
+                                style: GoogleFonts.plusJakartaSans(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.textPrimaryLight,
+                                ),
+                              ),
+                              subtitle: Text(
+                                user.profile?.faculty ?? user.email,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: GoogleFonts.plusJakartaSans(
+                                  fontSize: 11,
+                                  color: AppColors.textSecondaryLight,
+                                ),
+                              ),
+                              trailing: active
+                                  ? const Icon(Icons.check_circle_rounded,
+                                      color: AppColors.primary, size: 18)
+                                  : null,
+                            );
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+
+    if (!mounted || selectedId == null || selectedId == _selectedUserId) return;
+    setState(() {
+      _selectedUserId = selectedId;
     });
     unawaited(_recompute());
   }
@@ -1268,7 +1371,10 @@ class _WebRecommendationDashboardState
           ),
           selectedColor: AppColors.primaryTint10,
           onSelected: (_) {
-            setState(() => _studentLabCategory = category);
+            setState(() {
+              _studentLabCategory = category;
+              _category = category;
+            });
           },
         );
       }).toList(growable: false),
@@ -1429,14 +1535,14 @@ class _WebRecommendationDashboardState
   }) {
     // Recommendation dashboard is student-centric; exclude lecturers/admins.
     final cleanUsers = users
-        .where((user) => user.profile != null && user.isStudent)
+      .where((user) => user.profile != null && user.isStudent && user.isActive)
         .toList();
     final selectedId = _selectedUserId;
     final resolvedSelectedId = cleanUsers.isEmpty
         ? null
         : (selectedId != null && cleanUsers.any((u) => u.id == selectedId)
-            ? selectedId
-            : null);
+        ? selectedId
+        : cleanUsers.first.id);
 
     _users = cleanUsers;
     _posts = posts;
@@ -1479,7 +1585,7 @@ class _WebRecommendationDashboardState
       return;
     }
 
-    unawaited(_recompute(allowSetState: allowSetState));
+    unawaited(_recompute(allowSetState: true));
   }
 
   void _applyApprovalSnapshot(
@@ -1577,78 +1683,32 @@ class _WebRecommendationDashboardState
     required List<UserModel> students,
     required String? faculty,
   }) async {
-    if (!_openAi.isConfigured) return const <String, double>{};
-
-    final projectPosts = _posts.where((post) => post.type == 'project');
-    final selectedStudents = students.where((student) {
-      if (faculty == null || faculty.isEmpty) return true;
-      return student.profile?.faculty == faculty;
-    }).toList(growable: false);
-
-    final payloadRows = <Map<String, dynamic>>[];
-    for (final student in selectedStudents) {
-      final comments = <String>[];
-      for (final post in projectPosts) {
-        if (post.authorId != student.id) continue;
-        comments.addAll(_projectCommentSnippetsByPost[post.id] ?? const <String>[]);
-      }
-      final compactComments = comments
-          .map((comment) => comment.trim())
-          .where((comment) => comment.isNotEmpty)
-          .take(8)
-          .toList(growable: false);
-      if (compactComments.isEmpty) continue;
-
-      payloadRows.add({
-        'id': student.id,
-        'title': 'Comment sentiment profile for ${_displayName(student)}',
-        'category': student.profile?.faculty,
-        'skills': student.profile?.skills ?? const <String>[],
-        'type': 'project_comment_sentiment',
-        'commentCount': compactComments.length,
-        'comments': compactComments,
-      });
-    }
-
-    if (payloadRows.isEmpty) return const <String, double>{};
-
-    try {
-      final response = await _openAi.rankPosts(
-        userProfile: {
-          'requestType': 'general_comment_sentiment',
-          'objective':
-              'Score each student by positivity and constructiveness of project comments. Positive sentiment should increase score, negative sentiment should lower score.',
-          'faculty': faculty,
-        },
-        posts: payloadRows,
-      );
-
-      final ranking = (response?['ranking'] as List?) ?? const [];
-      final scoreByStudent = <String, double>{};
-      for (final row in ranking) {
-        if (row is! Map) continue;
-        final data = Map<String, dynamic>.from(row);
-        final id = (data['postId'] ?? data['id'])?.toString();
-        if (id == null || id.isEmpty) continue;
-        final rawScore = data['score'] ?? data['sentimentScore'] ?? data['finalScore'];
-        final parsed = rawScore is num
-            ? rawScore.toDouble()
-            : double.tryParse(rawScore?.toString() ?? '');
-        if (parsed == null) continue;
-        scoreByStudent[id] = parsed.clamp(0.0, 1.0).toDouble();
-      }
-      return scoreByStudent;
-    } catch (_) {
-      return const <String, double>{};
-    }
+    final projectPosts = _posts.where((post) => post.type == 'project').toList(growable: false);
+    if (projectPosts.isEmpty) return const <String, double>{};
+    return _recommender.scoreProjectCommentSentimentByStudent(
+      students: students,
+      projects: projectPosts,
+      commentSnippetsByPost: _projectCommentSnippetsByPost,
+      faculty: faculty,
+    );
   }
 
   Future<void> _recompute({bool allowSetState = true}) async {
     final recomputeToken = ++_recomputeToken;
-    final currentUser = _selectedUser;
+    UserModel? currentUser = _selectedUser;
     final trace = _currentKMeansTrace;
     if (currentUser == null) {
-      return;
+      final fallbackStudents = _visibleStudents;
+      if (fallbackStudents.isNotEmpty) {
+        final fallback = fallbackStudents.first;
+        _selectedUserId = fallback.id;
+        currentUser = fallback;
+        if (allowSetState && mounted) {
+          setState(() {});
+        }
+      } else {
+        return;
+      }
     }
 
     // If Firestore mode enabled and precomputed data exists, use it directly
@@ -1697,12 +1757,14 @@ class _WebRecommendationDashboardState
       recentSearchTerms: feedSearchTerms,
       recentlyViewedCategories: feedViewedCategories,
     );
-    final feedHybrid = await _recommender.rankHybridWithDiagnostics(
+    final feedHybrid = await _rankHybridWithGuard(
       user: currentUser,
       candidates: feedCandidates,
       recentSearchTerms: feedSearchTerms,
       recentlyViewedCategories: feedViewedCategories,
-      allowProxyFallback: false,
+      localFallback: feedLocal,
+      allowProxyFallback: true,
+      scope: 'feed',
     );
     final feedAi = feedHybrid.posts;
 
@@ -1721,7 +1783,7 @@ class _WebRecommendationDashboardState
           currentUser.profile!.programName!,
       },
     );
-    final personalHybrid = await _recommender.rankHybridWithDiagnostics(
+    final personalHybrid = await _rankHybridWithGuard(
       user: currentUser,
       candidates: _posts,
       recentSearchTerms: {
@@ -1735,7 +1797,9 @@ class _WebRecommendationDashboardState
         if ((currentUser.profile?.programName ?? '').isNotEmpty)
           currentUser.profile!.programName!,
       },
-      allowProxyFallback: false,
+      localFallback: personalLocal,
+      allowProxyFallback: true,
+      scope: 'personal',
     );
     final personalAi = personalHybrid.posts;
 
@@ -1812,6 +1876,60 @@ class _WebRecommendationDashboardState
     return nextRows;
   }
 
+  Future<HybridRerankResult> _rankHybridWithGuard({
+    required UserModel user,
+    required List<PostModel> candidates,
+    required Set<String> recentSearchTerms,
+    required Set<String> recentlyViewedCategories,
+    required List<RecommendedPost> localFallback,
+    required bool allowProxyFallback,
+    required String scope,
+  }) async {
+    try {
+      return await _recommender
+          .rankHybridWithDiagnostics(
+            user: user,
+            candidates: candidates,
+            recentSearchTerms: recentSearchTerms,
+            recentlyViewedCategories: recentlyViewedCategories,
+            allowProxyFallback: allowProxyFallback,
+          )
+          .timeout(const Duration(seconds: 20));
+    } on TimeoutException {
+      debugPrint(
+        '[WebRecommendation] $scope hybrid rerank timed out; falling back to local ranking.',
+      );
+      return HybridRerankResult(
+        posts: localFallback,
+        diagnostics: const HybridRerankDiagnostics(
+          openAiConfigured: true,
+          openAiAttempted: true,
+          openAiSucceeded: false,
+          usedOpenAi: false,
+          usedProxy: false,
+          rankingRows: 0,
+          reason: 'web_dashboard_timeout_fallback_local',
+        ),
+      );
+    } catch (error) {
+      debugPrint(
+        '[WebRecommendation] $scope hybrid rerank failed: $error',
+      );
+      return HybridRerankResult(
+        posts: localFallback,
+        diagnostics: HybridRerankDiagnostics(
+          openAiConfigured: true,
+          openAiAttempted: true,
+          openAiSucceeded: false,
+          usedOpenAi: false,
+          usedProxy: false,
+          rankingRows: 0,
+          reason: 'web_dashboard_guard_exception_${error.runtimeType}',
+        ),
+      );
+    }
+  }
+
   List<_GeneralStudentScore> _buildGeneralRecommendation({
     required List<UserModel> students,
     required Map<String, int> clusterAssignments,
@@ -1823,53 +1941,23 @@ class _WebRecommendationDashboardState
       return student.profile?.faculty == faculty;
     }).toList(growable: false);
 
+    final projectSignals = _posts
+        .where((post) => post.type == 'project' && !post.isArchived)
+        .toList(growable: false);
+
     final ranked = filtered.map((student) {
-      final profile = student.profile!;
-      final streak = (profile.activityStreak / 30).clamp(0.0, 1.0).toDouble();
-        final posts =
-          (_effectivePostCountForUser(student) / 12).clamp(0.0, 1.0).toDouble();
-        final collabs = (_effectiveCollabCountForUser(student) / 8)
-          .clamp(0.0, 1.0)
-          .toDouble();
-        final followers = (_effectiveFollowerCountForUser(student) / 40)
-          .clamp(0.0, 1.0)
-          .toDouble();
-      final completeness = _profileCompleteness(student);
-      final skillDensity =
-          (profile.skills.length / 8).clamp(0.0, 1.0).toDouble();
-        final aiCommentSentiment =
-          (commentSentimentByStudent[student.id] ?? 0.5).clamp(0.0, 1.0);
-        final sentimentDelta = ((aiCommentSentiment - 0.5) * 0.22)
-          .clamp(-0.11, 0.11)
-          .toDouble();
-
-        final baseScore = ((0.24 * streak) +
-            (0.22 * posts) +
-            (0.20 * collabs) +
-            (0.14 * followers) +
-            (0.12 * completeness) +
-            (0.08 * skillDensity))
-          .clamp(0.0, 1.0)
-          .toDouble();
-
-        final score = (baseScore + sentimentDelta)
-          .clamp(0.0, 1.0)
-          .toDouble();
+      final rankScore = _recommender.computeGlobalStudentRankScore(
+        student: student,
+        projects: projectSignals,
+        followerCount: _followerCountsIndex[student.id] ?? 0,
+        aiCommentSentiment: commentSentimentByStudent[student.id],
+      );
 
       return _GeneralStudentScore(
         user: student,
-        score: score,
+        score: rankScore.score,
         cluster: clusterAssignments[student.id] ?? 0,
-        scoreBreakdown: {
-          'streak_score': streak,
-          'post_score': posts,
-          'collab_score': collabs,
-          'follower_score': followers,
-          'profile_completeness': completeness,
-          'skill_density': skillDensity,
-          'ai_comment_sentiment': aiCommentSentiment,
-          'sentiment_delta': sentimentDelta,
-        },
+        scoreBreakdown: rankScore.breakdown,
       );
     }).toList(growable: false)
       ..sort((a, b) => b.score.compareTo(a.score));
@@ -2496,8 +2584,13 @@ class _WebRecommendationDashboardState
   // ── Top bar ───────────────────────────────────────────────────────────────
 
   Widget _buildTopBar() {
-    final aiCoveragePercent = (_aiCoverageFor(_activeAiPostResults) * 100)
+    final aiCoveragePercent = (_aiCoverageFor(_topBarCoverageRows) * 100)
         .toStringAsFixed(0);
+    final aiSourceLabel = _openAi.aiSourceLabelForPath('openAiRerank');
+    final topBarDiagnostics = _topBarAiDiagnostics;
+    final showAiFallbackChip = topBarDiagnostics != null &&
+      topBarDiagnostics.openAiAttempted &&
+      !topBarDiagnostics.openAiSucceeded;
     const sectionNames = {
       _DashboardSection.overview: 'Dashboard Overview',
       _DashboardSection.studentLab: 'Student Recommendation Lab',
@@ -2586,6 +2679,42 @@ class _WebRecommendationDashboardState
                 ],
               ),
             ),
+          if (showAiFallbackChip) ...[
+            const SizedBox(width: 8),
+            Container(
+              constraints: const BoxConstraints(maxWidth: 300),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: AppColors.mustGold.withValues(alpha: 0.16),
+                borderRadius: BorderRadius.circular(6),
+                border:
+                    Border.all(color: AppColors.mustGold.withValues(alpha: 0.34)),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(
+                    Icons.sync_problem_rounded,
+                    color: AppColors.mustGoldDark,
+                    size: 14,
+                  ),
+                  const SizedBox(width: 4),
+                  Flexible(
+                    child: Text(
+                      _topBarAiFallbackLabel(topBarDiagnostics.reason),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 11,
+                        color: AppColors.mustGoldDark,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(width: 8),
           Container(
             padding:
@@ -2612,16 +2741,65 @@ class _WebRecommendationDashboardState
             ),
           ),
           const SizedBox(width: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            decoration: BoxDecoration(
+              color: AppColors.primary.withValues(alpha: 0.10),
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.hub_outlined,
+                    color: AppColors.primary, size: 14),
+                const SizedBox(width: 4),
+                Text(
+                  'Source: $aiSourceLabel',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 11,
+                    color: AppColors.primary,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
           // Selected student chip in top bar
           if (_selectedUser != null) ...[
-            _UserAvatar(user: _selectedUser!, radius: 14),
-            const SizedBox(width: 6),
-            Text(
-              _displayName(_selectedUser!),
-              style: GoogleFonts.plusJakartaSans(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: AppColors.textSecondaryLight,
+            Material(
+              color: Colors.transparent,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(999),
+                onTap: _openTopBarStudentPicker,
+                child: Ink(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: AppColors.borderLight),
+                  ),
+                  child: Row(
+                    children: [
+                      _UserAvatar(user: _selectedUser!, radius: 14),
+                      const SizedBox(width: 6),
+                      Text(
+                        _displayName(_selectedUser!),
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.textSecondaryLight,
+                        ),
+                      ),
+                      const SizedBox(width: 2),
+                      const Icon(
+                        Icons.expand_more_rounded,
+                        size: 17,
+                        color: AppColors.textSecondaryLight,
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ),
           ],
@@ -3952,12 +4130,10 @@ class _WebRecommendationDashboardState
 
   Widget _generalLocalMathPanel(Color textPrimary, Color textSecondary) {
     const weights = {
-      'streak_score': 0.24,
-      'post_score': 0.22,
-      'collab_score': 0.20,
-      'follower_score': 0.14,
-      'profile_completeness': 0.12,
-      'skill_density': 0.08,
+      'profile_score': 0.54,
+      'project_portfolio_score': 0.34,
+      'follower_score': 0.12,
+      'sentiment_delta': 0.12,
     };
 
     return _panel(
@@ -3993,7 +4169,7 @@ class _WebRecommendationDashboardState
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'Rank students by cohort contribution, then adjust with AI sentiment from project comments.',
+                  'Use the same shared scorer as mobile leaderboard: profile + project portfolio + follower strength, then sentiment delta.',
                   style: GoogleFonts.plusJakartaSans(
                     fontSize: 12,
                     color: textSecondary,
@@ -4010,7 +4186,7 @@ class _WebRecommendationDashboardState
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'base_score = Σ(weight_i × cohort_signal_i)',
+                  'base = 0.54*profile + 0.34*project_portfolio + 0.12*follower',
                   style: GoogleFonts.plusJakartaSans(
                     fontSize: 12,
                     color: textPrimary,
@@ -4018,7 +4194,7 @@ class _WebRecommendationDashboardState
                   ),
                 ),
                 Text(
-                  'sentiment_delta = (ai_comment_sentiment - 0.5) × 0.22',
+                  'sentiment_delta = clamp((ai_comment_sentiment - 0.5) × 0.12, -0.06, 0.06)',
                   style: GoogleFonts.plusJakartaSans(
                     fontSize: 12,
                     color: textPrimary,
@@ -4085,9 +4261,9 @@ class _WebRecommendationDashboardState
                   cells: [
                     DataCell(SizedBox(width: 130, child: Text(_displayName(item.user), maxLines: 1, overflow: TextOverflow.ellipsis, style: GoogleFonts.plusJakartaSans(fontSize: 11)))),
                     DataCell(SizedBox(width: 40, child: Text('C${item.cluster}', style: GoogleFonts.plusJakartaSans(fontSize: 11)))),
-                    DataCell(SizedBox(width: 54, child: Text(_d(breakdown['streak_score']), style: GoogleFonts.plusJakartaSans(fontSize: 11)))),
-                    DataCell(SizedBox(width: 54, child: Text(_d(breakdown['post_score']), style: GoogleFonts.plusJakartaSans(fontSize: 11)))),
-                    DataCell(SizedBox(width: 54, child: Text(_d(breakdown['collab_score']), style: GoogleFonts.plusJakartaSans(fontSize: 11)))),
+                    DataCell(SizedBox(width: 54, child: Text(_d(breakdown['activity_score']), style: GoogleFonts.plusJakartaSans(fontSize: 11)))),
+                    DataCell(SizedBox(width: 54, child: Text(_d(breakdown['profile_post_score']), style: GoogleFonts.plusJakartaSans(fontSize: 11)))),
+                    DataCell(SizedBox(width: 54, child: Text(_d(breakdown['profile_collab_score']), style: GoogleFonts.plusJakartaSans(fontSize: 11)))),
                     DataCell(SizedBox(width: 54, child: Text(_d(breakdown['follower_score']), style: GoogleFonts.plusJakartaSans(fontSize: 11)))),
                     DataCell(SizedBox(width: 54, child: Text(_d(breakdown['ai_comment_sentiment']), style: GoogleFonts.plusJakartaSans(fontSize: 11, fontWeight: FontWeight.w700)))),
                     DataCell(SizedBox(width: 54, child: Text(_d(item.score), style: GoogleFonts.plusJakartaSans(fontSize: 11, fontWeight: FontWeight.w700)))),
@@ -4653,7 +4829,7 @@ class _WebRecommendationDashboardState
           ),
           const SizedBox(height: 6),
           Text(
-            'This list ranks students irrespective of viewer. The only applied filter is faculty, which lets you inspect the global leaderboard inside a cohort.',
+            'This list ranks students irrespective of viewer. Scores are shown as raw decimal and converted points to mirror the mobile leaderboard style.',
             style: GoogleFonts.plusJakartaSans(
               fontSize: 12,
               height: 1.45,
@@ -4757,13 +4933,26 @@ class _WebRecommendationDashboardState
                     ),
                   ),
                   const SizedBox(width: 8),
-                  Text(
-                    _d(item.score),
-                    style: GoogleFonts.plusJakartaSans(
-                      fontWeight: FontWeight.w900,
-                      color: AppColors.mustGoldDark,
-                      fontSize: 14,
-                    ),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Text(
+                        _d(item.score),
+                        style: GoogleFonts.plusJakartaSans(
+                          fontWeight: FontWeight.w900,
+                          color: AppColors.mustGoldDark,
+                          fontSize: 14,
+                        ),
+                      ),
+                      Text(
+                        '${_scoreToPoints(item.score, item.user.updatedAt)} pts',
+                        style: GoogleFonts.plusJakartaSans(
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.primary,
+                          fontSize: 11,
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -4816,6 +5005,67 @@ class _WebRecommendationDashboardState
     }
   }
 
+  List<RecommendedPost> get _topBarCoverageRows {
+    switch (_activeSection) {
+      case _DashboardSection.studentLab:
+        return _postResultsFor(_studentLabCategory, true);
+      case _DashboardSection.feedResults:
+        return _feedAiResults;
+      case _DashboardSection.personalResults:
+        return _personalAiResults;
+      case _DashboardSection.aiStage:
+      case _DashboardSection.localMath:
+      case _DashboardSection.benchmark:
+        return _activeAiPostResults;
+      default:
+        return <RecommendedPost>[
+          ..._feedAiResults,
+          ..._personalAiResults,
+        ];
+    }
+  }
+
+  HybridRerankDiagnostics? get _topBarAiDiagnostics {
+    switch (_activeSection) {
+      case _DashboardSection.studentLab:
+        if (_studentLabCategory == _WebRecommendationCategory.feed) {
+          return _feedHybridDiagnostics;
+        }
+        if (_studentLabCategory == _WebRecommendationCategory.personalized) {
+          return _personalHybridDiagnostics;
+        }
+        return null;
+      case _DashboardSection.feedResults:
+        return _feedHybridDiagnostics;
+      case _DashboardSection.personalResults:
+        return _personalHybridDiagnostics;
+      case _DashboardSection.aiStage:
+      case _DashboardSection.localMath:
+      case _DashboardSection.benchmark:
+        return _activeHybridDiagnostics;
+      default:
+        return _activeHybridDiagnostics;
+    }
+  }
+
+  String _topBarAiFallbackLabel(String reason) {
+    final normalized = reason.trim().toLowerCase();
+    if (normalized.contains('timeout')) {
+      return 'AI timeout: using local ranking';
+    }
+    if (normalized.contains('not_configured')) {
+      return 'AI key missing: using local ranking';
+    }
+    if (normalized.contains('empty_ranking') ||
+        normalized.contains('invalid_ranking')) {
+      return 'AI response incomplete: using local ranking';
+    }
+    if (normalized.contains('exception')) {
+      return 'AI error: using local ranking';
+    }
+    return 'AI fallback active: using local ranking';
+  }
+
   String get _categoryDescription {
     switch (_category) {
       case _WebRecommendationCategory.feed:
@@ -4834,6 +5084,15 @@ class _WebRecommendationDashboardState
 
   String _chartToken(String value) {
     return value.trim().toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '_');
+  }
+
+  int _scoreToPoints(double? value, DateTime updatedAt) {
+    final safe = (value ?? 0).clamp(0.0, 1.0);
+    return _recommender.computeGlobalStudentRankPoints(
+      score: safe,
+      updatedAt: updatedAt,
+      timeRange: GlobalStudentRankTimeRange.sprint,
+    );
   }
 
   String _d(double? value) => (value ?? 0).toStringAsFixed(3);

@@ -117,6 +117,7 @@ class _RecommendationWebLabScreenState extends State<RecommendationWebLabScreen>
         user: selectedStudent,
         candidates: posts.where((p) => p.type == 'opportunity').toList(),
         skillPatterns: skillPatterns,
+        allowProxyFallback: true,
       );
 
       final collaborators = recommender.rankCollaborators(
@@ -312,6 +313,7 @@ class _RecommendationWebLabScreenState extends State<RecommendationWebLabScreen>
         user: selected,
         candidates: _posts.where((p) => p.type == 'opportunity').toList(),
         skillPatterns: skillPatterns,
+        allowProxyFallback: true,
       );
 
       final collaborators = recommender.rankCollaborators(

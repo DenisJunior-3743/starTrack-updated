@@ -8,6 +8,7 @@ One local proxy powers:
 
 All app runs below use:
 OPENAI_PROXY_BASE_URL=http://127.0.0.1:8787
+OPENAI_CHATBOT_AI_ONLY=true
 
 ======================================================================
 TEST ALL LOCAL AI ENDPOINTS
@@ -58,3 +59,15 @@ Android local AI uses adb reverse:
 device localhost:8787 -> laptop localhost:8787
 
 Keep USB debugging connected while testing a local-proxy APK.
+
+
+
+
+
+
+
+# Android
+powershell -NoProfile -ExecutionPolicy Bypass -File "D:\start_track\must_startrack\scripts\Run-StarTrackAI.ps1" android -Device RFGYC1PEY6F
+
+# Or for web (but chatbot is mobile-only)
+.\scripts\Run-StarTrackAI.ps1 web

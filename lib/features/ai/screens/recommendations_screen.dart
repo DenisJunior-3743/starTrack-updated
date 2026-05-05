@@ -76,6 +76,7 @@ class _RecommendationsScreenState extends State<RecommendationsScreen> {
       recentlyViewedCategories: recentCategories,
       recentSearchTerms: recentSearchTerms,
       commentSnippetsByPost: commentSnippetsByPost,
+      allowProxyFallback: true,
     );
 
     final allStudents = await userDao.getAllUsers(
