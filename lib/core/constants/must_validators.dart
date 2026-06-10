@@ -21,10 +21,10 @@ typedef ValidationResult = String?;
 
 /// Holds structured data parsed from a MUST registration number.
 class ParsedRegNumber {
-  final String year;         // e.g. "2020"
-  final String programCode;  // e.g. "BSE"
-  final String studentId;    // e.g. "001"
-  final String type;         // "PS" or "GS"
+  final String year; // e.g. "2020"
+  final String programCode; // e.g. "BSE"
+  final String studentId; // e.g. "001"
+  final String type; // "PS" or "GS"
 
   const ParsedRegNumber({
     required this.year,
@@ -39,8 +39,7 @@ class ParsedRegNumber {
       '$year${programCode.toLowerCase()}$studentId';
 
   @override
-  String toString() =>
-      '$year/${programCode.toUpperCase()}/$studentId/$type';
+  String toString() => '$year/${programCode.toUpperCase()}/$studentId/$type';
 }
 
 /// Central validator class for all MUST-specific business rules.
@@ -62,7 +61,13 @@ abstract final class MustValidators {
 
   /// Matches staff/lecturer emails under institutional domains.
   static final RegExp _staffEmailRegex = RegExp(
-    r'^[a-zA-Z0-9._%+\-]+@(must\.ac\.ug|staff\.must\.ac\.ug|std\.must\.ac\.ug)$',
+    r'^[a-zA-Z0-9._%+\-]+@(must\.ac\.ug|staff\.must\.ac\.ug)$',
+    caseSensitive: false,
+  );
+
+  /// Exact administrative account allowed to receive admin privileges.
+  static final RegExp _adminEmailRegex = RegExp(
+    r'^admin@must\.ac\.ug$',
     caseSensitive: false,
   );
 
@@ -134,7 +139,7 @@ abstract final class MustValidators {
     }
     if (!_staffEmailRegex.hasMatch(value.trim())) {
       return 'Must be a valid institutional email.\n'
-          'Allowed: @must.ac.ug, @staff.must.ac.ug, @std.must.ac.ug';
+          'Allowed: @must.ac.ug or @staff.must.ac.ug';
     }
     return null;
   }
@@ -272,4 +277,8 @@ abstract final class MustValidators {
   /// Returns true if the email is a staff/lecturer email.
   static bool isStaffEmail(String email) =>
       _staffEmailRegex.hasMatch(email.trim());
+
+  /// Returns true if the email is the dedicated admin account.
+  static bool isAdminEmail(String email) =>
+      _adminEmailRegex.hasMatch(email.trim());
 }

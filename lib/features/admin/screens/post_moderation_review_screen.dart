@@ -4,6 +4,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:video_player/video_player.dart';
 
 import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_enums.dart';
@@ -329,14 +330,20 @@ class _PostModerationReviewScreenState
   bool _isVideoUrl(String url) {
     if (isVideoMediaPath(url)) return true;
     final lower = url.toLowerCase();
-    return RegExp(r'\.(mp4|mov|m4v|3gp|webm|mkv)(\?|$)').hasMatch(lower);
+    return RegExp(r'\.(mp4|mov|m4v|3gp|webm|mkv)(\?|$)').hasMatch(lower) ||
+        _isExternalWebVideo(url);
   }
 
   Widget _buildMediaPreview(String url, PostModel post) {
     if (_isVideoUrl(url)) {
+      final isExternal = _isExternalWebVideo(url);
       return InkWell(
         borderRadius: BorderRadius.circular(12),
         onTap: () {
+          if (isExternal) {
+            _openExternalUrl(url);
+            return;
+          }
           Navigator.of(context).push(
             MaterialPageRoute<void>(
               builder: (_) => OfflineVideoPlayerScreen(
@@ -353,13 +360,9 @@ class _PostModerationReviewScreenState
             child: Stack(
               fit: StackFit.expand,
               children: [
-                Container(color: AppColors.primaryTint10),
-                const Center(
-                  child: Icon(
-                    Icons.play_circle_outline_rounded,
-                    size: 58,
-                    color: AppColors.primary,
-                  ),
+                _ModerationVideoThumbnail(
+                  source: url,
+                  label: isExternal ? 'Web video' : 'Video',
                 ),
                 Positioned(
                   right: 10,
@@ -372,7 +375,7 @@ class _PostModerationReviewScreenState
                       borderRadius: BorderRadius.circular(999),
                     ),
                     child: Text(
-                      'Video',
+                      isExternal ? 'Open' : 'Play',
                       style: GoogleFonts.plusJakartaSans(
                         fontSize: 11,
                         fontWeight: FontWeight.w600,
@@ -444,6 +447,19 @@ class _PostModerationReviewScreenState
 
     return Scaffold(
       appBar: AppBar(
+        automaticallyImplyLeading: false,
+        leading: IconButton(
+          tooltip: 'Back',
+          icon: const Icon(Icons.arrow_back_rounded),
+          onPressed: () {
+            final navigator = Navigator.of(context);
+            if (navigator.canPop()) {
+              navigator.pop();
+              return;
+            }
+            Navigator.of(context, rootNavigator: true).maybePop();
+          },
+        ),
         title: const Text('Moderation Review'),
       ),
       body: ListView(
@@ -575,6 +591,8 @@ class _PostModerationReviewScreenState
               ),
             ),
             const SizedBox(height: 8),
+            _buildMediaPreview(post.youtubeUrl!.trim(), post),
+            const SizedBox(height: 8),
             InkWell(
               borderRadius: BorderRadius.circular(10),
               onTap: () => _openExternalUrl(post.youtubeUrl!.trim()),
@@ -668,4 +686,212 @@ class _PostModerationReviewScreenState
       ),
     );
   }
+}
+
+class _ModerationVideoThumbnail extends StatefulWidget {
+  const _ModerationVideoThumbnail({
+    required this.source,
+    required this.label,
+  });
+
+  final String source;
+  final String label;
+
+  @override
+  State<_ModerationVideoThumbnail> createState() =>
+      _ModerationVideoThumbnailState();
+}
+
+class _ModerationVideoThumbnailState extends State<_ModerationVideoThumbnail> {
+  VideoPlayerController? _controller;
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _prepare();
+  }
+
+  @override
+  void didUpdateWidget(covariant _ModerationVideoThumbnail oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.source != widget.source) {
+      _controller?.dispose();
+      _controller = null;
+      _loading = true;
+      _prepare();
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller?.dispose();
+    super.dispose();
+  }
+
+  Future<void> _prepare() async {
+    if (_isExternalWebVideo(widget.source)) {
+      if (mounted) setState(() => _loading = false);
+      return;
+    }
+
+    try {
+      final source = widget.source;
+      final controller = isLocalMediaPath(source)
+          ? VideoPlayerController.file(File(_toFilePath(source)))
+          : VideoPlayerController.networkUrl(Uri.parse(source));
+      await controller.initialize();
+      await controller.setVolume(0);
+      await controller.seekTo(Duration.zero);
+      if (!mounted) {
+        await controller.dispose();
+        return;
+      }
+      setState(() {
+        _controller = controller;
+        _loading = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = _controller;
+    final poster = _webVideoPosterUrl(widget.source);
+
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        if (controller != null && controller.value.isInitialized)
+          FittedBox(
+            fit: BoxFit.cover,
+            child: SizedBox(
+              width: controller.value.size.width,
+              height: controller.value.size.height,
+              child: VideoPlayer(controller),
+            ),
+          )
+        else if (poster != null)
+          Image.network(
+            poster,
+            fit: BoxFit.cover,
+            errorBuilder: (_, __, ___) => const _ModerationVideoFallback(),
+          )
+        else
+          const _ModerationVideoFallback(),
+        DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [
+                Colors.black.withValues(alpha: 0.02),
+                Colors.black.withValues(alpha: 0.18),
+                Colors.black.withValues(alpha: 0.55),
+              ],
+            ),
+          ),
+        ),
+        Center(
+          child: Container(
+            width: 54,
+            height: 54,
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: 0.56),
+              shape: BoxShape.circle,
+              border: Border.all(color: Colors.white70),
+            ),
+            child: const Icon(
+              Icons.play_arrow_rounded,
+              color: Colors.white,
+              size: 36,
+            ),
+          ),
+        ),
+        Positioned(
+          left: 10,
+          bottom: 10,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: 0.62),
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Text(
+              _loading ? 'Loading preview' : widget.label,
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 11,
+                fontWeight: FontWeight.w800,
+                color: Colors.white,
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _ModerationVideoFallback extends StatelessWidget {
+  const _ModerationVideoFallback();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      color: AppColors.primaryTint10,
+      alignment: Alignment.center,
+      child: const Icon(
+        Icons.video_library_outlined,
+        size: 44,
+        color: AppColors.primary,
+      ),
+    );
+  }
+}
+
+bool _isExternalWebVideo(String url) {
+  final lower = url.toLowerCase();
+  return lower.contains('youtube.com') ||
+      lower.contains('youtu.be') ||
+      lower.contains('vimeo.com');
+}
+
+String? _webVideoPosterUrl(String url) {
+  final youtubeId = _youtubeVideoId(url);
+  if (youtubeId != null && youtubeId.isNotEmpty) {
+    return 'https://img.youtube.com/vi/$youtubeId/hqdefault.jpg';
+  }
+  return null;
+}
+
+String? _youtubeVideoId(String url) {
+  final uri = Uri.tryParse(url);
+  if (uri == null) return null;
+
+  final host = uri.host.toLowerCase();
+  if (host.contains('youtu.be')) {
+    final id = uri.pathSegments.isNotEmpty ? uri.pathSegments.first : '';
+    return id.isEmpty ? null : id;
+  }
+  if (host.contains('youtube.com')) {
+    final byQuery = uri.queryParameters['v'];
+    if (byQuery != null && byQuery.isNotEmpty) return byQuery;
+    final segments = uri.pathSegments;
+    final embedIndex = segments.indexOf('embed');
+    if (embedIndex >= 0 && embedIndex + 1 < segments.length) {
+      return segments[embedIndex + 1];
+    }
+    final shortsIndex = segments.indexOf('shorts');
+    if (shortsIndex >= 0 && shortsIndex + 1 < segments.length) {
+      return segments[shortsIndex + 1];
+    }
+  }
+  return null;
+}
+
+String _toFilePath(String source) {
+  if (source.startsWith('file://')) return Uri.parse(source).toFilePath();
+  return source;
 }

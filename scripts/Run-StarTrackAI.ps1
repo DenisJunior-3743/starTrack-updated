@@ -1,5 +1,5 @@
 param(
-  [ValidateSet('web', 'android', 'apk-debug', 'debug', 'apk-local', 'release-local', 'proxy', 'prepare-android', 'stop', 'test-ai')]
+  [ValidateSet('web', 'android', 'apk-debug', 'debug', 'apk-local', 'release-local', 'release', 'android-embedded', 'apk-debug-embedded', 'release-embedded', 'proxy', 'prepare-android', 'stop', 'test-ai')]
   [string]$Mode = 'web',
   [string]$Device = '',
   [int]$Port = 8787,
@@ -10,6 +10,44 @@ $ErrorActionPreference = 'Stop'
 
 function Write-Step([string]$Message) {
   Write-Host "[StarTrack AI] $Message"
+}
+
+function Get-OpenAiKeyFromText([string]$Raw) {
+  if ([string]::IsNullOrWhiteSpace($Raw)) {
+    return ''
+  }
+
+  $assigned = [regex]::Match($Raw, "(?m)^\s*OPENAI_API_KEY\s*=\s*(.+?)\s*$")
+  if ($assigned.Success) {
+    $value = $assigned.Groups[1].Value.Trim().Trim('"').Trim("'")
+    if ($value.StartsWith('sk-')) {
+      return $value
+    }
+  }
+
+  $loose = [regex]::Match($Raw, "\bsk-[A-Za-z0-9_-]{20,}\b")
+  if ($loose.Success) {
+    return $loose.Value
+  }
+
+  return ''
+}
+
+function Get-EmbeddedOpenAiKey {
+  $fromEnv = Get-OpenAiKeyFromText $env:OPENAI_API_KEY
+  if (-not [string]::IsNullOrWhiteSpace($fromEnv)) {
+    return $fromEnv
+  }
+
+  $apiKeyPath = Join-Path $ProjectRoot 'Open API.txt'
+  if (Test-Path $apiKeyPath) {
+    $fromFile = Get-OpenAiKeyFromText (Get-Content $apiKeyPath -Raw)
+    if (-not [string]::IsNullOrWhiteSpace($fromFile)) {
+      return $fromFile
+    }
+  }
+
+  throw "No OpenAI API key found. Set OPENAI_API_KEY or put it in Open API.txt."
 }
 
 function Get-ProxyBaseUrl {
@@ -238,34 +276,45 @@ function Test-AiEndpoints {
   }
 }
 
-function Get-OpenAiApiKey {
-  $candidates = @(
-    (Join-Path $ProjectRoot 'Open API.txt'),
-    (Join-Path $ProjectRoot '.env')
+function Build-LocalReleaseApk {
+  Start-ProxyIfNeeded
+  Enable-AndroidReverse
+  $flutterArgs = @('build', 'apk', '--release') + $commonDefines
+  Invoke-Flutter $flutterArgs
+  Write-Step 'Built a local-proxy release APK at build\app\outputs\flutter-apk\app-release.apk'
+  Write-Step 'Keep USB debugging + adb reverse active while testing local AI on a physical Android device.'
+}
+
+function Get-EmbeddedDefines {
+  $embeddedKey = Get-EmbeddedOpenAiKey
+  Write-Step 'Embedded demo AI mode: bundling OpenAI key into the APK and using device internet directly.'
+  Write-Step 'Use this only for the mini project/demo build; rotate the key before production.'
+  return @(
+    "--dart-define=OPENAI_API_KEY=$embeddedKey",
+    "--dart-define=OPENAI_DISABLE_CLOUD_FALLBACK=false",
+    "--dart-define=OPENAI_DISABLE_LOCAL_PROXY_FALLBACK=true",
+    "--dart-define=OPENAI_CHATBOT_AI_ONLY=true"
   )
-  foreach ($candidate in $candidates) {
-    if (-not (Test-Path $candidate)) { continue }
-    $raw = Get-Content $candidate -Raw -ErrorAction SilentlyContinue
-    if ([string]::IsNullOrWhiteSpace($raw)) { continue }
-    $match = [regex]::Match($raw.Trim(), 'sk-[A-Za-z0-9_\-]{20,}')
-    if ($match.Success) { return $match.Value.Trim() }
-    $trimmed = $raw.Trim()
-    if ($trimmed -match '^sk-') { return $trimmed }
-  }
-  return ''
+}
+
+function Build-EmbeddedReleaseApk {
+  $flutterArgs = @('build', 'apk', '--release') + (Get-EmbeddedDefines)
+  Invoke-Flutter $flutterArgs
+  Write-Step 'Built an embedded-demo-AI release APK at build\app\outputs\flutter-apk\app-release.apk'
+  Write-Step 'This APK uses the phone internet directly for AI; no laptop proxy or USB reverse needed.'
 }
 
 $proxyBase = Get-ProxyBaseUrl
-$openAiKey = Get-OpenAiApiKey
 $commonDefines = @(
   "--dart-define=OPENAI_PROXY_BASE_URL=$proxyBase",
+  "--dart-define=OPENAI_PROXY_URL=$proxyBase/openAiRerank",
+  "--dart-define=OPENAI_SKILL_PATTERN_PROXY_URL=$proxyBase/openAiSkillPatterns",
+  "--dart-define=OPENAI_CHATBOT_PROXY_URL=$proxyBase/openAiChatbot",
+  "--dart-define=OPENAI_PROJECT_VALIDATION_PROXY_URL=$proxyBase/openAiProjectValidation",
   "--dart-define=OPENAI_DISABLE_CLOUD_FALLBACK=true",
-  "--dart-define=OPENAI_CHATBOT_AI_ONLY=false"
+  "--dart-define=OPENAI_CHATBOT_AI_ONLY=true"
 )
-if (-not [string]::IsNullOrWhiteSpace($openAiKey)) {
-  $commonDefines += "--dart-define=OPENAI_API_KEY=$openAiKey"
-  Write-Step 'OpenAI key loaded - direct API fallback enabled if proxy is unreachable.'
-}
+Write-Step 'Default modes use the local AI proxy with no OpenAI key in the app; embedded modes bundle the key for demo-only APKs.'
 
 switch ($Mode) {
   'proxy' {
@@ -310,17 +359,25 @@ switch ($Mode) {
     Write-Step "Built a local-proxy debug APK at build\app\outputs\flutter-apk\app-debug.apk"
   }
   'apk-local' {
-    Start-ProxyIfNeeded
-    Enable-AndroidReverse
-    $flutterArgs = @('build', 'apk', '--release') + $commonDefines
-    Invoke-Flutter $flutterArgs
-    Write-Step 'Built a local-proxy release APK. Keep USB debugging + adb reverse active while testing local AI.'
+    Build-LocalReleaseApk
   }
   'release-local' {
-    Start-ProxyIfNeeded
-    Enable-AndroidReverse
-    $flutterArgs = @('build', 'apk', '--release') + $commonDefines
+    Build-LocalReleaseApk
+  }
+  'release' {
+    Build-LocalReleaseApk
+  }
+  'android-embedded' {
+    $targetDevice = if ([string]::IsNullOrWhiteSpace($Device)) { 'android' } else { $Device }
+    $flutterArgs = @('run', '-d', $targetDevice) + (Get-EmbeddedDefines)
     Invoke-Flutter $flutterArgs
-    Write-Step 'Built a local-proxy release APK. Keep USB debugging + adb reverse active while testing local AI.'
+  }
+  'apk-debug-embedded' {
+    $flutterArgs = @('build', 'apk', '--debug') + (Get-EmbeddedDefines)
+    Invoke-Flutter $flutterArgs
+    Write-Step "Built an embedded-demo-AI debug APK at build\app\outputs\flutter-apk\app-debug.apk"
+  }
+  'release-embedded' {
+    Build-EmbeddedReleaseApk
   }
 }

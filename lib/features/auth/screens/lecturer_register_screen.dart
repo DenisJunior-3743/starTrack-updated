@@ -210,138 +210,237 @@ class _LecturerRegisterScreenState extends State<LecturerRegisterScreen> {
                               children: [
                                 const SizedBox(height: 8),
 
-                                // Branding header
-                                Text('Join MUST StarTrack',
-                                    style: GoogleFonts.plusJakartaSans(
-                                        fontSize: 32,
-                                        fontWeight: FontWeight.w700,
-                                        letterSpacing: -0.5)),
-                                const SizedBox(height: 8),
-                                Text(
-                                    'Create your lecturer or staff account to manage academic tracks and student progress.',
-                                    style: GoogleFonts.plusJakartaSans(
-                                        fontSize: 14,
-                                        color: AppColors.textSecondaryLight,
-                                        height: 1.5)),
-                                const SizedBox(height: 32),
-
-                                // Full Name
-                                StTextField(
-                                  label: AppStrings.fullName,
-                                  hint: 'e.g. Dr. John Doe',
-                                  controller: _nameCtrl,
-                                  prefixIcon:
-                                      const Icon(Icons.person_outline_rounded),
-                                  textInputAction: TextInputAction.next,
-                                  validator: (v) =>
-                                      MustValidators.validateRequired(v, 'Full Name'),
-                                ),
-                                const SizedBox(height: AppDimensions.spacingMd),
-
-                                // Staff email
-                                StTextField(
-                                  label: 'Staff Email',
-                                  hint: 'username@staff.must.ac.ug',
-                                  controller: _emailCtrl,
-                                  keyboardType: TextInputType.emailAddress,
-                                  prefixIcon: const Icon(Icons.mail_outline_rounded),
-                                  helperText:
-                                      'Allowed domains: @must.ac.ug and @staff.must.ac.ug',
-                                  textInputAction: TextInputAction.next,
-                                  validator: MustValidators.validateStaffEmail,
-                                ),
-                                const SizedBox(height: AppDimensions.spacingMd),
-
-                                // Faculty dropdown
-                                StDropdown<String>(
-                                  label: AppStrings.faculty,
-                                  value: _faculty,
-                                  hint: 'Select Faculty',
-                                  items: _faculties
-                                      .map((f) => DropdownMenuItem(
-                                          value: f,
-                                          child: Text(f,
-                                              overflow: TextOverflow.ellipsis)))
-                                      .toList(),
-                                  onChanged: (v) => setState(() {
-                                    _faculty = v;
-                                    _department = null;
-                                  }),
-                                  validator: (v) =>
-                                      v == null ? 'Select your faculty.' : null,
-                                ),
-                                const SizedBox(height: AppDimensions.spacingMd),
-
-                                // Department dropdown (conditional)
-                                if (_currentDepts.isNotEmpty) ...[
-                                  StDropdown<String>(
-                                    label: AppStrings.department,
-                                  value: _department,
-                                    hint: 'Select Department',
-                                  items: _departmentOptions
-                                    .map((d) => DropdownMenuItem(
-                                      value: d, child: Text(d)))
-                                        .toList(),
-                                    onChanged: (v) =>
-                                        setState(() => _department = v),
-                                  ),
-                                  const SizedBox(height: AppDimensions.spacingMd),
-                                ],
-
-                                // Password
-                                StTextField(
-                                  label: AppStrings.password,
-                                  hint: 'Create a strong password',
-                                  controller: _passwordCtrl,
-                                  obscureText: _obscurePassword,
-                                  prefixIcon:
-                                      const Icon(Icons.lock_outline_rounded),
-                                  suffixIcon: IconButton(
-                                    tooltip: _obscurePassword
-                                        ? 'Show password'
-                                        : 'Hide password',
-                                    style: IconButton.styleFrom(
-                                      backgroundColor:
-                                          AppColors.primary.withValues(alpha: 0.10),
-                                      foregroundColor: AppColors.primary,
-                                      shape: RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.circular(12),
-                                      ),
-                                      minimumSize: const Size(40, 40),
+                                // Step hero card
+                                Container(
+                                  width: double.infinity,
+                                  padding: const EdgeInsets.all(18),
+                                  decoration: BoxDecoration(
+                                    gradient: const LinearGradient(
+                                      begin: Alignment.topLeft,
+                                      end: Alignment.bottomRight,
+                                      colors: [Color(0xFF1152D4), Color(0xFF3B82F6)],
                                     ),
-                                    icon: AnimatedSwitcher(
-                                      duration: const Duration(milliseconds: 180),
-                                      transitionBuilder: (child, animation) =>
-                                          ScaleTransition(scale: animation, child: child),
-                                      child: Icon(
-                                        _obscurePassword
-                                            ? Icons.visibility_rounded
-                                            : Icons.visibility_off_rounded,
-                                        key: ValueKey(_obscurePassword),
+                                    borderRadius: BorderRadius.circular(AppDimensions.radiusLg),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: AppColors.primary.withValues(alpha: 0.26),
+                                        blurRadius: 18,
+                                        offset: const Offset(0, 6),
                                       ),
-                                    ),
-                                    onPressed: () =>
-                                        setState(() => _obscurePassword = !_obscurePassword),
+                                    ],
                                   ),
-                                  textInputAction: TextInputAction.done,
-                                  onChanged: (_) => setState(() {}),
-                                  validator: MustValidators.validatePassword,
+                                  child: Row(
+                                    children: [
+                                      Container(
+                                        width: 46,
+                                        height: 46,
+                                        decoration: BoxDecoration(
+                                          color: Colors.white.withValues(alpha: 0.20),
+                                          borderRadius: BorderRadius.circular(12),
+                                        ),
+                                        child: const Icon(Icons.badge_outlined,
+                                            color: Colors.white, size: 24),
+                                      ),
+                                      const SizedBox(width: 14),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            Text('Staff Registration',
+                                                style: GoogleFonts.spaceGrotesk(
+                                                    fontSize: 18,
+                                                    fontWeight: FontWeight.w800,
+                                                    color: Colors.white,
+                                                    letterSpacing: -0.3)),
+                                            const SizedBox(height: 3),
+                                            Text('Create your academic management account',
+                                                style: GoogleFonts.plusJakartaSans(
+                                                    fontSize: 12.5,
+                                                    color: Colors.white.withValues(alpha: 0.80))),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                                 ),
+                                const SizedBox(height: 20),
 
-                                // Strength bar
-                                ValueListenableBuilder(
-                                  valueListenable: _passwordCtrl,
-                                  builder: (_, v, __) =>
-                                      PasswordStrengthBar(password: v.text),
+                                // Fields card
+                                Container(
+                                  decoration: BoxDecoration(
+                                    color: Colors.white,
+                                    borderRadius: BorderRadius.circular(AppDimensions.radiusLg),
+                                    border: Border.all(
+                                        color: AppColors.primary.withValues(alpha: 0.10)),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: AppColors.primary.withValues(alpha: 0.05),
+                                        blurRadius: 16,
+                                        offset: const Offset(0, 4),
+                                      ),
+                                    ],
+                                  ),
+                                  padding: const EdgeInsets.all(18),
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      StTextField(
+                                        label: AppStrings.fullName,
+                                        hint: 'e.g. Dr. John Doe',
+                                        controller: _nameCtrl,
+                                        prefixIcon: const Icon(Icons.person_outline_rounded),
+                                        textInputAction: TextInputAction.next,
+                                        validator: (v) =>
+                                            MustValidators.validateRequired(v, 'Full Name'),
+                                      ),
+                                      const SizedBox(height: AppDimensions.spacingMd),
+                                      StTextField(
+                                        label: 'Staff Email',
+                                        hint: 'username@staff.must.ac.ug',
+                                        controller: _emailCtrl,
+                                        keyboardType: TextInputType.emailAddress,
+                                        prefixIcon: const Icon(Icons.mail_outline_rounded),
+                                        helperText:
+                                            'Allowed domains: @must.ac.ug and @staff.must.ac.ug',
+                                        textInputAction: TextInputAction.next,
+                                        validator: MustValidators.validateStaffEmail,
+                                      ),
+                                      const SizedBox(height: AppDimensions.spacingMd),
+                                      StDropdown<String>(
+                                        label: AppStrings.faculty,
+                                        value: _faculty,
+                                        hint: 'Select Faculty',
+                                        items: _faculties
+                                            .map((f) => DropdownMenuItem(
+                                                value: f,
+                                                child: Text(f,
+                                                    overflow: TextOverflow.ellipsis)))
+                                            .toList(),
+                                        onChanged: (v) => setState(() {
+                                          _faculty = v;
+                                          _department = null;
+                                        }),
+                                        validator: (v) =>
+                                            v == null ? 'Select your faculty.' : null,
+                                      ),
+                                      const SizedBox(height: AppDimensions.spacingMd),
+                                      if (_currentDepts.isNotEmpty) ...[
+                                        StDropdown<String>(
+                                          label: AppStrings.department,
+                                          value: _department,
+                                          hint: 'Select Department',
+                                          items: _departmentOptions
+                                              .map((d) => DropdownMenuItem(
+                                                  value: d, child: Text(d)))
+                                              .toList(),
+                                          onChanged: (v) =>
+                                              setState(() => _department = v),
+                                        ),
+                                        const SizedBox(height: AppDimensions.spacingMd),
+                                      ],
+                                      StTextField(
+                                        label: AppStrings.password,
+                                        hint: 'Create a strong password',
+                                        controller: _passwordCtrl,
+                                        obscureText: _obscurePassword,
+                                        prefixIcon: const Icon(Icons.lock_outline_rounded),
+                                        suffixIcon: IconButton(
+                                          tooltip: _obscurePassword
+                                              ? 'Show password'
+                                              : 'Hide password',
+                                          style: IconButton.styleFrom(
+                                            backgroundColor:
+                                                AppColors.primary.withValues(alpha: 0.10),
+                                            foregroundColor: AppColors.primary,
+                                            shape: RoundedRectangleBorder(
+                                              borderRadius: BorderRadius.circular(12),
+                                            ),
+                                            minimumSize: const Size(40, 40),
+                                          ),
+                                          icon: AnimatedSwitcher(
+                                            duration: const Duration(milliseconds: 180),
+                                            transitionBuilder: (child, animation) =>
+                                                ScaleTransition(scale: animation, child: child),
+                                            child: Icon(
+                                              _obscurePassword
+                                                  ? Icons.visibility_rounded
+                                                  : Icons.visibility_off_rounded,
+                                              key: ValueKey(_obscurePassword),
+                                            ),
+                                          ),
+                                          onPressed: () => setState(
+                                              () => _obscurePassword = !_obscurePassword),
+                                        ),
+                                        textInputAction: TextInputAction.done,
+                                        onChanged: (_) => setState(() {}),
+                                        validator: MustValidators.validatePassword,
+                                      ),
+                                      ValueListenableBuilder(
+                                        valueListenable: _passwordCtrl,
+                                        builder: (_, v, __) =>
+                                            PasswordStrengthBar(password: v.text),
+                                      ),
+                                    ],
+                                  ),
                                 ),
-                                const SizedBox(height: 32),
+                                const SizedBox(height: 24),
 
-                                // Submit
-                                StButton(
-                                  label: 'Create Staff Account',
-                                  isLoading: loading,
-                                  trailingIcon: Icons.person_add_rounded,
-                                  onPressed: () => _submit(ctx),
+                                // Create account button
+                                GestureDetector(
+                                  onTap: loading ? null : () => _submit(ctx),
+                                  child: AnimatedContainer(
+                                    duration: const Duration(milliseconds: 150),
+                                    width: double.infinity,
+                                    height: 52,
+                                    decoration: BoxDecoration(
+                                      gradient: loading
+                                          ? null
+                                          : const LinearGradient(
+                                              colors: [Color(0xFF1152D4), Color(0xFF3B82F6)],
+                                            ),
+                                      color: loading
+                                          ? const Color(0xFF1152D4).withValues(alpha: 0.45)
+                                          : null,
+                                      borderRadius:
+                                          BorderRadius.circular(AppDimensions.radiusMd),
+                                      boxShadow: loading
+                                          ? []
+                                          : [
+                                              BoxShadow(
+                                                color: AppColors.primary.withValues(alpha: 0.36),
+                                                blurRadius: 18,
+                                                offset: const Offset(0, 6),
+                                              ),
+                                            ],
+                                    ),
+                                    child: Row(
+                                      mainAxisAlignment: MainAxisAlignment.center,
+                                      children: loading
+                                          ? [
+                                              const SizedBox(
+                                                width: 22,
+                                                height: 22,
+                                                child: CircularProgressIndicator(
+                                                  strokeWidth: 2.5,
+                                                  color: Colors.white,
+                                                ),
+                                              ),
+                                            ]
+                                          : [
+                                              const Icon(Icons.person_add_rounded,
+                                                  color: Colors.white, size: 20),
+                                              const SizedBox(width: 10),
+                                              Text(
+                                                'Create Staff Account',
+                                                style: GoogleFonts.plusJakartaSans(
+                                                  fontSize: 15,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: Colors.white,
+                                                ),
+                                              ),
+                                            ],
+                                    ),
+                                  ),
                                 ),
                                 const SizedBox(height: AppDimensions.spacingMd),
 
@@ -379,28 +478,22 @@ class _LecturerRegisterScreenState extends State<LecturerRegisterScreen> {
                                               height: 32,
                                               decoration: BoxDecoration(
                                                 color: AppColors.primary,
-                                                borderRadius:
-                                                    BorderRadius.circular(8),
+                                                borderRadius: BorderRadius.circular(8),
                                               ),
                                               child: const Icon(Icons.star_rounded,
-                                                  color: Colors.white,
-                                                  size: 20),
+                                                  color: Colors.white, size: 20),
                                             ),
                                             const SizedBox(width: 8),
                                             Text(AppStrings.appFullName,
-                                                style: GoogleFonts
-                                                    .plusJakartaSans(
-                                                        fontWeight:
-                                                            FontWeight.w700)),
+                                                style: GoogleFonts.plusJakartaSans(
+                                                    fontWeight: FontWeight.w700)),
                                           ],
                                         ),
                                         const SizedBox(height: 4),
                                         Text(AppStrings.university,
-                                            style:
-                                                GoogleFonts.plusJakartaSans(
-                                                    fontSize: 11,
-                                                    color: AppColors
-                                                        .textSecondaryLight)),
+                                            style: GoogleFonts.plusJakartaSans(
+                                                fontSize: 11,
+                                                color: AppColors.textSecondaryLight)),
                                       ],
                                     ),
                                   ),

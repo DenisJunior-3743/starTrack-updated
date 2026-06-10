@@ -27,6 +27,7 @@ import '../../../core/router/route_names.dart';
 import '../../../core/router/route_guards.dart';
 import '../../messaging/bloc/message_cubit.dart';
 import 'lecturer_bottom_nav.dart';
+import 'onboarding_overlay.dart';
 import 'startrack_bottom_nav.dart';
 
 class MainShell extends StatefulWidget {
@@ -212,15 +213,16 @@ class _MainShellState extends State<MainShell> {
   }
 
   LecturerNavTab _lecturerCurrentTab(String location) {
-    if (location.startsWith(RouteNames.lecturerDashboard) ||
-        location.startsWith(RouteNames.lecturerApplicants) ||
-        location.startsWith(RouteNames.lecturerRanking)) {
-      return LecturerNavTab.dashboard;
-    }
-    if (location.startsWith(RouteNames.lecturerLeaderboard)) {
+    if (location.startsWith(RouteNames.lecturerLeaderboard) ||
+        location.startsWith(RouteNames.lecturerRanking) ||
+        location.startsWith(RouteNames.lecturerSearch)) {
       return LecturerNavTab.leaderboard;
     }
     if (location.startsWith(RouteNames.inbox)) return LecturerNavTab.inbox;
+    if (location == RouteNames.lecturerDashboard ||
+        location.startsWith(RouteNames.lecturerApplicants)) {
+      return LecturerNavTab.dashboard;
+    }
     if (location.startsWith(RouteNames.home) ||
         location.startsWith(RouteNames.discover)) {
       return LecturerNavTab.feed;
@@ -228,7 +230,8 @@ class _MainShellState extends State<MainShell> {
     return LecturerNavTab.none;
   }
 
-  Widget _withNetworkIndicator(BuildContext context, Widget scaffold) {
+  Widget _withNetworkIndicator(
+      BuildContext context, Widget scaffold, {required bool isGuest}) {
     final showBanner = !_isOnline || _showOnlineBanner;
     final isOffline = !_isOnline;
     final bannerColor = isOffline ? Colors.black : AppColors.success;
@@ -321,6 +324,7 @@ class _MainShellState extends State<MainShell> {
             ),
           ),
         ),
+        OnboardingOverlay(isGuest: isGuest),
       ],
     );
   }
@@ -352,7 +356,7 @@ class _MainShellState extends State<MainShell> {
           unreadMessageCount: unreadCount,
         ),
       );
-      return _withNetworkIndicator(context, scaffold);
+      return _withNetworkIndicator(context, scaffold, isGuest: false);
     }
 
     // Students, admins, super-admins — standard student nav.
@@ -369,6 +373,7 @@ class _MainShellState extends State<MainShell> {
         unreadMessageCount: unreadCount,
       ),
     );
-    return _withNetworkIndicator(context, scaffold);
+    return _withNetworkIndicator(context, scaffold,
+        isGuest: role == UserRole.guest);
   }
 }

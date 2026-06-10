@@ -245,12 +245,20 @@ class _MyProjectsScreenState extends State<MyProjectsScreen> {
   }
 
   Future<void> _deletePost(PostModel post) async {
+    final requester = sl<AuthCubit>().currentUser;
+    if (requester == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Sign in to remove this post.')),
+      );
+      return;
+    }
+
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Delete post?'),
+        title: const Text('Request post deletion?'),
         content: Text(
-          'This permanently removes "${post.title}" from your device and Firebase after sync.',
+          '"${post.title}" will disappear from your device now and be sent to admins for permanent deletion.',
         ),
         actions: [
           TextButton(
@@ -268,11 +276,21 @@ class _MyProjectsScreenState extends State<MyProjectsScreen> {
 
     if (confirmed != true) return;
 
+    final requestId = 'delete_request_${post.id}_${requester.id}';
     await _syncQueue.enqueue(
-      operation: 'delete',
+      operation: 'request_delete',
       entity: 'posts',
       entityId: post.id,
-      payload: {'post_id': post.id},
+      payload: {
+        'request_id': requestId,
+        'post_id': post.id,
+        'requester_id': requester.id,
+        'reporter_id': requester.id,
+        'requester_name': requester.displayName,
+        'post_title': post.title,
+        'author_id': post.authorId,
+        'reason': 'Author deletion request',
+      },
     );
     await _postDao.deletePost(post.id);
     await _syncService.processPendingSync();
@@ -280,7 +298,7 @@ class _MyProjectsScreenState extends State<MyProjectsScreen> {
 
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Post deleted.')),
+      const SnackBar(content: Text('Post removed locally and sent to admin.')),
     );
   }
 
@@ -343,15 +361,8 @@ class _MyProjectsScreenState extends State<MyProjectsScreen> {
     final posts = _visiblePosts;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final bgTop = isDark ? const Color(0xFF061845) : const Color(0xFFF8FBFF);
-    final bgBottom =
-        isDark ? const Color(0xFF030D27) : const Color(0xFFECF3FF);
+    final bgBottom = isDark ? const Color(0xFF030D27) : const Color(0xFFECF3FF);
     final fgPrimary = isDark ? Colors.white : const Color(0xFF0F172A);
-    final pillBg = isDark
-        ? Colors.white.withValues(alpha: 0.08)
-        : Colors.white.withValues(alpha: 0.80);
-    final pillBorder = isDark
-        ? Colors.white.withValues(alpha: 0.12)
-        : const Color(0xFFE2E8F0);
 
     final gradient = BoxDecoration(
       gradient: LinearGradient(
@@ -365,20 +376,38 @@ class _MyProjectsScreenState extends State<MyProjectsScreen> {
       return Scaffold(
         backgroundColor: Colors.transparent,
         appBar: AppBar(
-          backgroundColor: pillBg,
+          backgroundColor: Colors.transparent,
           surfaceTintColor: Colors.transparent,
           elevation: 0,
           scrolledUnderElevation: 0,
+          flexibleSpace: Container(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: isDark
+                    ? [const Color(0xFF0B1222), const Color(0xFF061845)]
+                    : [const Color(0xFFEEF4FF), const Color(0xFFE0EAFF)],
+              ),
+              border: Border(
+                bottom: BorderSide(
+                  color: isDark
+                      ? Colors.white.withValues(alpha: 0.06)
+                      : AppColors.primary.withValues(alpha: 0.10),
+                ),
+              ),
+            ),
+          ),
           title: Text(
             'My Projects',
-            style: GoogleFonts.plusJakartaSans(
-                fontWeight: FontWeight.w700, color: fgPrimary),
+            style: GoogleFonts.spaceGrotesk(
+              fontSize: 18,
+              fontWeight: FontWeight.w700,
+              letterSpacing: -0.3,
+              color: fgPrimary,
+            ),
           ),
           iconTheme: IconThemeData(color: fgPrimary),
-          bottom: PreferredSize(
-            preferredSize: const Size.fromHeight(1),
-            child: Container(height: 1, color: pillBorder),
-          ),
         ),
         body: Stack(
           children: [
@@ -407,31 +436,69 @@ class _MyProjectsScreenState extends State<MyProjectsScreen> {
       backgroundColor: Colors.transparent,
       extendBodyBehindAppBar: true,
       appBar: AppBar(
-        backgroundColor: pillBg,
+        backgroundColor: Colors.transparent,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         scrolledUnderElevation: 0,
-        title: Text(
-          'My Projects',
-          style: GoogleFonts.plusJakartaSans(
-              fontWeight: FontWeight.w700, color: fgPrimary),
+        flexibleSpace: Container(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: isDark
+                  ? [const Color(0xFF0B1222), const Color(0xFF061845)]
+                  : [const Color(0xFFEEF4FF), const Color(0xFFE0EAFF)],
+            ),
+            border: Border(
+              bottom: BorderSide(
+                color: isDark
+                    ? Colors.white.withValues(alpha: 0.06)
+                    : AppColors.primary.withValues(alpha: 0.10),
+              ),
+            ),
+          ),
+        ),
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              'My Projects',
+              style: GoogleFonts.spaceGrotesk(
+                fontSize: 18,
+                fontWeight: FontWeight.w700,
+                letterSpacing: -0.3,
+                color: fgPrimary,
+              ),
+            ),
+            Text(
+              '${_posts.length} total · ${_posts.where((p) => !p.isArchived).length} active',
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 11.5,
+                color: isDark
+                    ? AppColors.textSecondaryDark
+                    : AppColors.textSecondaryLight,
+              ),
+            ),
+          ],
         ),
         iconTheme: IconThemeData(color: fgPrimary),
-        bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(1),
-          child: Container(height: 1, color: pillBorder),
-        ),
         actions: [
           IconButton(
             tooltip: 'Refresh',
             onPressed: _loadPosts,
-            style: IconButton.styleFrom(
-              backgroundColor: AppColors.mustGreen.withValues(alpha: 0.15),
-              minimumSize: const Size(34, 34),
+            icon: Container(
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(
+                color: AppColors.mustGreen.withValues(alpha: 0.15),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: const Icon(Icons.refresh_rounded,
+                  color: AppColors.mustGreen, size: 18),
             ),
-            icon: const Icon(Icons.refresh_rounded, color: AppColors.mustGreen),
           ),
-          const SizedBox(width: 8),
+          const SizedBox(width: 4),
         ],
       ),
       body: Stack(
@@ -449,116 +516,121 @@ class _MyProjectsScreenState extends State<MyProjectsScreen> {
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
                 children: [
-            _MyProjectsOverviewHeader(
-              totalPosts: _posts.length,
-              activePosts: _posts.where((p) => !p.isArchived).length,
-              appliedPosts: _appliedPosts.length,
-              onCreate: guards.canCreatePost() ? () => _openEditor() : null,
-            ),
-            const SizedBox(height: 16),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: _MyProjectsFilter.values.map((filter) {
-                final selected = _filter == filter;
-                final isDark = Theme.of(context).brightness == Brightness.dark;
-                return ChoiceChip(
-                  label: Text(_filterLabel(filter)),
-                  selected: selected,
-                  showCheckmark: false,
-                  selectedColor: AppColors.primary,
-                  backgroundColor:
-                      isDark ? AppColors.surfaceDark2 : AppColors.surfaceLight,
-                  side: BorderSide(
-                    color: selected
-                        ? AppColors.primary
-                        : AppColors.border(context),
+                  _MyProjectsOverviewHeader(
+                    totalPosts: _posts.length,
+                    activePosts: _posts.where((p) => !p.isArchived).length,
+                    appliedPosts: _appliedPosts.length,
+                    onCreate:
+                        guards.canCreatePost() ? () => _openEditor() : null,
                   ),
-                  labelStyle: GoogleFonts.plusJakartaSans(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: selected
-                        ? Colors.white
-                        : AppColors.textPrimary(context),
-                  ),
-                  onSelected: (_) => setState(() => _filter = filter),
-                );
-              }).toList(),
-            ),
-            const SizedBox(height: 16),
-            if (_loading)
-              const Padding(
-                padding: EdgeInsets.only(top: 80),
-                child: Center(child: CircularProgressIndicator()),
-              )
-            else if (_error != null)
-              _MyProjectsMessageCard(
-                icon: Icons.error_outline_rounded,
-                title: 'Unable to load posts',
-                subtitle: _error!,
-                actionLabel: 'Try Again',
-                onAction: _loadPosts,
-              )
-            else if (posts.isEmpty)
-              _MyProjectsMessageCard(
-                icon: Icons.folder_open_rounded,
-                title: _isAppliedFilter
-                    ? 'No applications yet'
-                    : 'No posts here yet',
-                subtitle: _isAppliedFilter
-                    ? 'Opportunities you join will appear here so you can track your applications.'
-                    : _filter == _MyProjectsFilter.archived
-                        ? 'Archived posts will appear here once you archive them.'
-                        : _filter == _MyProjectsFilter.opportunities
-                            ? 'Opportunities you post will appear here.'
-                            : 'Create your first project post and it will appear here for editing and management.',
-                actionLabel: guards.canCreatePost() && !_isAppliedFilter
-                    ? 'Create Post'
-                    : null,
-                onAction: guards.canCreatePost() && !_isAppliedFilter
-                    ? () => _openEditor()
-                    : null,
-              )
-            else
-              ...posts.map(
-                (post) => Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: _isAppliedFilter
-                      ? _AppliedOpportunityCard(
-                          post: post,
-                          onOpen: () => _openPost(post),
-                          onMessage: () {
-                            context.push(
-                              '/chat/${post.authorId}',
-                              extra: {
-                                'peerName': post.authorName ?? '',
-                                'peerPhotoUrl': post.authorPhotoUrl,
-                                'isPeerLecturer': true,
-                              },
-                            );
-                          },
-                        )
-                      : _MyProjectCard(
-                          post: post,
-                          onOpen: () => _openPost(post),
-                          onEdit: () => _openEditor(post),
-                          onArchive:
-                              post.isArchived ? null : () => _archivePost(post),
-                          onRestore:
-                              post.isArchived ? () => _restorePost(post) : null,
-                          onDelete: () => _deletePost(post),
-                          onViewApplicants:
-                              post.type == 'opportunity' && !post.isArchived
-                                  ? () => _viewApplicants(post)
-                                  : null,
+                  const SizedBox(height: 16),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: _MyProjectsFilter.values.map((filter) {
+                      final selected = _filter == filter;
+                      final isDark =
+                          Theme.of(context).brightness == Brightness.dark;
+                      return ChoiceChip(
+                        label: Text(_filterLabel(filter)),
+                        selected: selected,
+                        showCheckmark: false,
+                        selectedColor: AppColors.primary,
+                        backgroundColor: isDark
+                            ? AppColors.surfaceDark2
+                            : AppColors.surfaceLight,
+                        side: BorderSide(
+                          color: selected
+                              ? AppColors.primary
+                              : AppColors.border(context),
                         ),
-                ),
+                        labelStyle: GoogleFonts.plusJakartaSans(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: selected
+                              ? Colors.white
+                              : AppColors.textPrimary(context),
+                        ),
+                        onSelected: (_) => setState(() => _filter = filter),
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 16),
+                  if (_loading)
+                    const Padding(
+                      padding: EdgeInsets.only(top: 80),
+                      child: Center(child: CircularProgressIndicator()),
+                    )
+                  else if (_error != null)
+                    _MyProjectsMessageCard(
+                      icon: Icons.error_outline_rounded,
+                      title: 'Unable to load posts',
+                      subtitle: _error!,
+                      actionLabel: 'Try Again',
+                      onAction: _loadPosts,
+                    )
+                  else if (posts.isEmpty)
+                    _MyProjectsMessageCard(
+                      icon: Icons.folder_open_rounded,
+                      title: _isAppliedFilter
+                          ? 'No applications yet'
+                          : 'No posts here yet',
+                      subtitle: _isAppliedFilter
+                          ? 'Opportunities you join will appear here so you can track your applications.'
+                          : _filter == _MyProjectsFilter.archived
+                              ? 'Archived posts will appear here once you archive them.'
+                              : _filter == _MyProjectsFilter.opportunities
+                                  ? 'Opportunities you post will appear here.'
+                                  : 'Create your first project post and it will appear here for editing and management.',
+                      actionLabel: guards.canCreatePost() && !_isAppliedFilter
+                          ? 'Create Post'
+                          : null,
+                      onAction: guards.canCreatePost() && !_isAppliedFilter
+                          ? () => _openEditor()
+                          : null,
+                    )
+                  else
+                    ...posts.map(
+                      (post) => Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: _isAppliedFilter
+                            ? _AppliedOpportunityCard(
+                                post: post,
+                                onOpen: () => _openPost(post),
+                                onMessage: () {
+                                  context.push(
+                                    '/chat/${post.authorId}',
+                                    extra: {
+                                      'peerName': post.authorName ?? '',
+                                      'peerPhotoUrl': post.authorPhotoUrl,
+                                      'isPeerLecturer': true,
+                                    },
+                                  );
+                                },
+                              )
+                            : _MyProjectCard(
+                                post: post,
+                                onOpen: () => _openPost(post),
+                                onEdit: () => _openEditor(post),
+                                onArchive: post.isArchived
+                                    ? null
+                                    : () => _archivePost(post),
+                                onRestore: post.isArchived
+                                    ? () => _restorePost(post)
+                                    : null,
+                                onDelete: () => _deletePost(post),
+                                onViewApplicants: post.type == 'opportunity' &&
+                                        !post.isArchived
+                                    ? () => _viewApplicants(post)
+                                    : null,
+                              ),
+                      ),
+                    ),
+                ],
               ),
-            ],
+            ),
           ),
-        ),
-        ),
-          ],
+        ],
       ),
     );
   }
@@ -673,13 +745,34 @@ class _MyProjectsOverviewHeader extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: isDark ? AppColors.surfaceDark2 : AppColors.surfaceLight,
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: isDark
+              ? [
+                  AppColors.primary.withValues(alpha: 0.16),
+                  AppColors.primary.withValues(alpha: 0.06),
+                ]
+              : [
+                  AppColors.primary.withValues(alpha: 0.07),
+                  const Color(0xFFEEF4FF),
+                ],
+        ),
         borderRadius: BorderRadius.circular(AppDimensions.radiusLg),
         border: Border.all(
           color: isDark
-              ? Colors.white.withValues(alpha: 0.08)
-              : AppColors.borderLight,
+              ? AppColors.primary.withValues(alpha: 0.22)
+              : AppColors.primary.withValues(alpha: 0.16),
         ),
+        boxShadow: isDark
+            ? []
+            : [
+                BoxShadow(
+                  color: AppColors.primary.withValues(alpha: 0.05),
+                  blurRadius: 16,
+                  offset: const Offset(0, 4),
+                ),
+              ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -687,16 +780,27 @@ class _MyProjectsOverviewHeader extends StatelessWidget {
           Row(
             children: [
               Container(
-                width: 42,
-                height: 42,
+                width: 48,
+                height: 48,
                 decoration: BoxDecoration(
-                  color:
-                      AppColors.primary.withValues(alpha: isDark ? 0.22 : 0.10),
-                  borderRadius: BorderRadius.circular(AppDimensions.radiusMd),
+                  gradient: const LinearGradient(
+                    colors: [AppColors.primary, AppColors.primaryDark],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
+                  borderRadius: BorderRadius.circular(14),
+                  boxShadow: [
+                    BoxShadow(
+                      color: AppColors.primary.withValues(alpha: 0.32),
+                      blurRadius: 14,
+                      offset: const Offset(0, 4),
+                    ),
+                  ],
                 ),
                 child: const Icon(
-                  Icons.dashboard_customize_outlined,
-                  color: AppColors.primary,
+                  Icons.dashboard_customize_rounded,
+                  color: Colors.white,
+                  size: 24,
                 ),
               ),
               const SizedBox(width: 12),
@@ -706,17 +810,18 @@ class _MyProjectsOverviewHeader extends StatelessWidget {
                   children: [
                     Text(
                       'Project workspace',
-                      style: GoogleFonts.plusJakartaSans(
-                        fontSize: 17,
-                        fontWeight: FontWeight.w800,
+                      style: GoogleFonts.spaceGrotesk(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -0.2,
                         color: AppColors.textPrimary(context),
                       ),
                     ),
                     const SizedBox(height: 3),
                     Text(
-                      'Update posts, review media, and manage visibility.',
+                      'Manage posts, media, and visibility.',
                       style: GoogleFonts.plusJakartaSans(
-                        fontSize: 12,
+                        fontSize: 12.5,
                         color: AppColors.textSecondary(context),
                         height: 1.35,
                       ),
@@ -725,18 +830,33 @@ class _MyProjectsOverviewHeader extends StatelessWidget {
                 ),
               ),
               if (onCreate != null)
-                IconButton.filled(
-                  tooltip: 'Create post',
-                  onPressed: onCreate,
-                  style: IconButton.styleFrom(
-                    backgroundColor: AppColors.mustGreen,
-                    foregroundColor: Colors.white,
+                GestureDetector(
+                  onTap: onCreate,
+                  child: Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      gradient: const LinearGradient(
+                        colors: [AppColors.mustGreen, AppColors.mustGreenDark],
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                      ),
+                      borderRadius: BorderRadius.circular(12),
+                      boxShadow: [
+                        BoxShadow(
+                          color: AppColors.mustGreen.withValues(alpha: 0.35),
+                          blurRadius: 12,
+                          offset: const Offset(0, 4),
+                        ),
+                      ],
+                    ),
+                    child: const Icon(Icons.add_rounded,
+                        color: Colors.white, size: 22),
                   ),
-                  icon: const Icon(Icons.add_rounded),
                 ),
             ],
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 16),
           Row(
             children: [
               Expanded(
@@ -744,6 +864,7 @@ class _MyProjectsOverviewHeader extends StatelessWidget {
                   label: 'Total',
                   value: '$totalPosts',
                   icon: Icons.inventory_2_outlined,
+                  color: AppColors.primary,
                 ),
               ),
               const SizedBox(width: 8),
@@ -752,6 +873,7 @@ class _MyProjectsOverviewHeader extends StatelessWidget {
                   label: 'Active',
                   value: '$activePosts',
                   icon: Icons.check_circle_outline_rounded,
+                  color: AppColors.success,
                 ),
               ),
               const SizedBox(width: 8),
@@ -760,6 +882,7 @@ class _MyProjectsOverviewHeader extends StatelessWidget {
                   label: 'Applied',
                   value: '$appliedPosts',
                   icon: Icons.how_to_reg_rounded,
+                  color: AppColors.mustGold,
                 ),
               ),
             ],
@@ -775,11 +898,13 @@ class _HeaderStat extends StatelessWidget {
     required this.label,
     required this.value,
     required this.icon,
+    this.color = AppColors.primary,
   });
 
   final String label;
   final String value;
   final IconData icon;
+  final Color color;
 
   @override
   Widget build(BuildContext context) {
@@ -788,36 +913,37 @@ class _HeaderStat extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
       decoration: BoxDecoration(
         color: isDark
-            ? Colors.white.withValues(alpha: 0.05)
-            : AppColors.primaryTint10,
+            ? color.withValues(alpha: 0.10)
+            : color.withValues(alpha: 0.08),
         borderRadius: BorderRadius.circular(AppDimensions.radiusMd),
+        border: Border.all(color: color.withValues(alpha: 0.18)),
       ),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(icon, size: 17, color: AppColors.primary),
-          const SizedBox(width: 7),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  value,
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w800,
-                    color: AppColors.textPrimary(context),
-                  ),
+          Row(
+            children: [
+              Icon(icon, size: 15, color: color),
+              const SizedBox(width: 5),
+              Text(
+                label,
+                overflow: TextOverflow.ellipsis,
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w600,
+                  color: color,
                 ),
-                Text(
-                  label,
-                  overflow: TextOverflow.ellipsis,
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.textSecondary(context),
-                  ),
-                ),
-              ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            value,
+            style: GoogleFonts.spaceGrotesk(
+              fontSize: 20,
+              fontWeight: FontWeight.w800,
+              letterSpacing: -0.5,
+              color: AppColors.textPrimary(context),
             ),
           ),
         ],
@@ -826,7 +952,7 @@ class _HeaderStat extends StatelessWidget {
   }
 }
 
-class _MyProjectCard extends StatelessWidget {
+class _MyProjectCard extends StatefulWidget {
   const _MyProjectCard({
     required this.post,
     required this.onOpen,
@@ -846,8 +972,40 @@ class _MyProjectCard extends StatelessWidget {
   final VoidCallback? onViewApplicants;
 
   @override
+  State<_MyProjectCard> createState() => _MyProjectCardState();
+}
+
+class _MyProjectCardState extends State<_MyProjectCard> {
+  bool _isExpanded = false;
+
+  Color get _accentColor {
+    if (widget.post.isArchived) return AppColors.warning;
+    if (widget.post.type == 'opportunity') return AppColors.primary;
+    return AppColors.mustGreen;
+  }
+
+  void _openMedia(List<_MyProjectMediaItem> items, int index) {
+    if (items.isEmpty || index < 0 || index >= items.length) return;
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => _MyProjectMediaPreviewScreen(
+          items: items,
+          initialIndex: index,
+        ),
+      ),
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final post = widget.post;
+    final accent = _accentColor;
+    final allMedia = [
+      ..._myProjectPicturesFor(post),
+      ..._myProjectVideosFor(post),
+    ];
+
     return Container(
       decoration: BoxDecoration(
         color: isDark ? AppColors.surfaceDark2 : AppColors.surfaceLight,
@@ -865,128 +1023,241 @@ class _MyProjectCard extends StatelessWidget {
           ),
         ],
       ),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    post.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w800,
-                      color: AppColors.textPrimary(context),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(AppDimensions.radiusLg),
+        child: IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Left accent stripe
+              Container(
+                width: 4,
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [accent, accent.withValues(alpha: 0.38)],
+                  ),
+                ),
+              ),
+              // Card body
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // ── Compact header (always visible) ──
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => setState(() => _isExpanded = !_isExpanded),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(14, 13, 12, 13),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 38,
+                              height: 38,
+                              decoration: BoxDecoration(
+                                color: accent.withValues(
+                                    alpha: isDark ? 0.18 : 0.10),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Icon(
+                                post.type == 'opportunity'
+                                    ? Icons.campaign_rounded
+                                    : Icons.rocket_launch_rounded,
+                                size: 19,
+                                color: accent,
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    post.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: GoogleFonts.plusJakartaSans(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w800,
+                                      color: AppColors.textPrimary(context),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Row(
+                                    children: [
+                                      _StatusBadge(post: post),
+                                      const SizedBox(width: 8),
+                                      Flexible(
+                                        child: Text(
+                                          timeago.format(post.updatedAt),
+                                          overflow: TextOverflow.ellipsis,
+                                          style: GoogleFonts.plusJakartaSans(
+                                            fontSize: 11,
+                                            color: AppColors.textSecondary(
+                                                context),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            AnimatedRotation(
+                              turns: _isExpanded ? 0.5 : 0,
+                              duration: const Duration(milliseconds: 220),
+                              child: Icon(
+                                Icons.keyboard_arrow_down_rounded,
+                                color: isDark
+                                    ? Colors.white38
+                                    : AppColors.textSecondary(context),
+                                size: 22,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
-                  ),
+                    // ── Expanded body ──
+                    AnimatedSize(
+                      duration: const Duration(milliseconds: 220),
+                      curve: Curves.easeOut,
+                      child: _isExpanded
+                          ? Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Divider(
+                                  height: 1,
+                                  color: isDark
+                                      ? Colors.white.withValues(alpha: 0.07)
+                                      : AppColors.borderLight,
+                                ),
+                                Padding(
+                                  padding:
+                                      const EdgeInsets.fromLTRB(14, 12, 14, 14),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      if (post.description?.trim().isNotEmpty ==
+                                          true) ...[
+                                        Text(
+                                          post.description!,
+                                          maxLines: 3,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: GoogleFonts.plusJakartaSans(
+                                            fontSize: 13,
+                                            color: AppColors.textSecondary(
+                                                context),
+                                            height: 1.5,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 12),
+                                      ],
+                                      // Metrics row
+                                      SingleChildScrollView(
+                                        scrollDirection: Axis.horizontal,
+                                        child: Row(
+                                          children: [
+                                            _MetricChip(
+                                              icon: Icons.thumb_up_alt_outlined,
+                                              label: '${post.likeCount} likes',
+                                            ),
+                                            const SizedBox(width: 6),
+                                            _MetricChip(
+                                              icon: Icons.comment_outlined,
+                                              label:
+                                                  '${post.commentCount} comments',
+                                            ),
+                                            const SizedBox(width: 6),
+                                            _MetricChip(
+                                              icon: Icons.visibility_outlined,
+                                              label: '${post.viewCount} views',
+                                            ),
+                                            if (post.type == 'opportunity') ...[
+                                              const SizedBox(width: 6),
+                                              _MetricChip(
+                                                icon: Icons.people_outline,
+                                                label:
+                                                    '${post.joinCount} applicants',
+                                              ),
+                                            ],
+                                          ],
+                                        ),
+                                      ),
+                                      // Media thumbnail strip
+                                      if (allMedia.isNotEmpty) ...[
+                                        const SizedBox(height: 12),
+                                        _MediaThumbnailStrip(
+                                          items: allMedia,
+                                          onTap: (i) => _openMedia(allMedia, i),
+                                        ),
+                                      ],
+                                      const SizedBox(height: 14),
+                                      // Action buttons
+                                      Wrap(
+                                        spacing: 8,
+                                        runSpacing: 8,
+                                        children: [
+                                          _CompactActionButton(
+                                            icon: Icons.open_in_new_rounded,
+                                            tooltip: 'Open',
+                                            onPressed: widget.onOpen,
+                                            backgroundColor:
+                                                AppColors.mustGreenDark,
+                                          ),
+                                          _CompactActionButton(
+                                            icon: Icons.edit_outlined,
+                                            tooltip: 'Edit',
+                                            onPressed: widget.onEdit,
+                                          ),
+                                          if (widget.onViewApplicants != null)
+                                            _CompactActionButton(
+                                              icon: Icons.people_rounded,
+                                              tooltip:
+                                                  'Applicants (${post.joinCount})',
+                                              onPressed:
+                                                  widget.onViewApplicants,
+                                            ),
+                                          if (widget.onRestore != null)
+                                            _CompactActionButton(
+                                              icon: Icons.restore_rounded,
+                                              tooltip: 'Restore',
+                                              onPressed: widget.onRestore,
+                                              backgroundColor:
+                                                  AppColors.mustGreenDark,
+                                            )
+                                          else if (widget.onArchive != null)
+                                            _CompactActionButton(
+                                              icon: Icons.archive_outlined,
+                                              tooltip: 'Archive',
+                                              onPressed: widget.onArchive,
+                                              backgroundColor:
+                                                  AppColors.mustGreenDark,
+                                            ),
+                                          _CompactActionButton(
+                                            icon: Icons.delete_outline_rounded,
+                                            tooltip: 'Delete',
+                                            onPressed: widget.onDelete,
+                                            backgroundColor: AppColors.danger,
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            )
+                          : const SizedBox.shrink(),
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 8),
-                _StatusBadge(post: post),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'Description',
-              style: GoogleFonts.plusJakartaSans(
-                fontSize: 12,
-                fontWeight: FontWeight.w800,
-                color: isDark ? const Color(0xFF7EA7FF) : AppColors.primary,
               ),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              post.description?.trim().isNotEmpty == true
-                  ? post.description!
-                  : 'No description yet.',
-              style: GoogleFonts.plusJakartaSans(
-                fontSize: 13,
-                color: AppColors.textSecondary(context),
-                height: 1.45,
-              ),
-            ),
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                _MetricChip(
-                    icon: Icons.thumb_up_alt_outlined,
-                    label: '${post.likeCount} likes'),
-                _MetricChip(
-                    icon: Icons.comment_outlined,
-                    label: '${post.commentCount} comments'),
-                _MetricChip(
-                    icon: Icons.visibility_outlined,
-                    label: '${post.viewCount} views'),
-                if (post.type == 'opportunity')
-                  _MetricChip(
-                      icon: Icons.people_outline,
-                      label: '${post.joinCount} applicants'),
-                _MetricChip(
-                    icon: Icons.schedule_rounded,
-                    label: timeago.format(post.updatedAt)),
-              ],
-            ),
-            const SizedBox(height: 14),
-            Text(
-              'Media',
-              style: GoogleFonts.plusJakartaSans(
-                fontSize: 12,
-                fontWeight: FontWeight.w800,
-                color: AppColors.textPrimary(context),
-              ),
-            ),
-            const SizedBox(height: 8),
-            _MyProjectMediaTabs(post: post),
-            const SizedBox(height: 14),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                _CompactActionButton(
-                  icon: Icons.open_in_new_rounded,
-                  tooltip: 'Open',
-                  onPressed: onOpen,
-                  backgroundColor: AppColors.mustGreenDark,
-                ),
-                _CompactActionButton(
-                  icon: Icons.edit_outlined,
-                  tooltip: 'Edit',
-                  onPressed: onEdit,
-                ),
-                if (onViewApplicants != null)
-                  _CompactActionButton(
-                    icon: Icons.people_rounded,
-                    tooltip: 'View Applicants (${post.joinCount})',
-                    onPressed: onViewApplicants,
-                  ),
-                if (onRestore != null)
-                  _CompactActionButton(
-                    icon: Icons.restore_rounded,
-                    tooltip: 'Restore',
-                    onPressed: onRestore,
-                    backgroundColor: AppColors.mustGreenDark,
-                  )
-                else if (onArchive != null)
-                  _CompactActionButton(
-                    icon: Icons.archive_outlined,
-                    tooltip: 'Archive',
-                    onPressed: onArchive,
-                    backgroundColor: AppColors.mustGreenDark,
-                  ),
-                _CompactActionButton(
-                  icon: Icons.delete_outline_rounded,
-                  tooltip: 'Delete',
-                  onPressed: onDelete,
-                  backgroundColor: AppColors.danger,
-                ),
-              ],
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -1045,208 +1316,73 @@ List<_MyProjectMediaItem> _myProjectPicturesFor(PostModel post) {
       .toList(growable: false);
 }
 
-class _MyProjectMediaTabs extends StatefulWidget {
-  const _MyProjectMediaTabs({required this.post});
-
-  final PostModel post;
-
-  @override
-  State<_MyProjectMediaTabs> createState() => _MyProjectMediaTabsState();
-}
-
-class _MyProjectMediaTabsState extends State<_MyProjectMediaTabs> {
-  int _selected = 0;
-
-  void _openMedia(List<_MyProjectMediaItem> items, int index) {
-    if (items.isEmpty || index < 0 || index >= items.length) return;
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => _MyProjectMediaPreviewScreen(
-          items: items,
-          initialIndex: index,
-        ),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final videos = _myProjectVideosFor(widget.post);
-    final pictures = _myProjectPicturesFor(widget.post);
-    final showcase = [...pictures, ...videos];
-    final tabs = [
-      ('Videos', Icons.play_circle_outline_rounded, videos),
-      ('Pictures', Icons.image_outlined, pictures),
-      ('Showcase', Icons.auto_awesome_motion_rounded, showcase),
-    ];
-    final currentItems = tabs[_selected].$3;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: List.generate(tabs.length, (index) {
-              final selected = _selected == index;
-              final tab = tabs[index];
-              return Padding(
-                padding: const EdgeInsets.only(right: 8),
-                child: ChoiceChip(
-                  selected: selected,
-                  showCheckmark: false,
-                  avatar: Icon(
-                    tab.$2,
-                    size: 17,
-                    color: selected
-                        ? Colors.white
-                        : isDark
-                            ? const Color(0xFF8FB2FF)
-                            : AppColors.primary,
-                  ),
-                  label: Text('${tab.$1} (${tab.$3.length})'),
-                  selectedColor: AppColors.primary,
-                  backgroundColor: isDark
-                      ? Colors.white.withValues(alpha: 0.06)
-                      : AppColors.primaryTint10,
-                  side: BorderSide(
-                    color: selected
-                        ? AppColors.primary
-                        : isDark
-                            ? Colors.white.withValues(alpha: 0.08)
-                            : AppColors.borderLight,
-                  ),
-                  labelStyle: GoogleFonts.plusJakartaSans(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: selected
-                        ? Colors.white
-                        : AppColors.textPrimary(context),
-                  ),
-                  onSelected: (_) => setState(() => _selected = index),
-                ),
-              );
-            }),
-          ),
-        ),
-        const SizedBox(height: 10),
-        if (currentItems.isEmpty)
-          _MyProjectEmptyMediaPanel(label: tabs[_selected].$1)
-        else
-          _MyProjectMediaGrid(
-            items: currentItems,
-            onOpen: (index) => _openMedia(currentItems, index),
-          ),
-      ],
-    );
-  }
-}
-
-class _MyProjectEmptyMediaPanel extends StatelessWidget {
-  const _MyProjectEmptyMediaPanel({required this.label});
-
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: isDark
-            ? Colors.white.withValues(alpha: 0.05)
-            : AppColors.primaryTint10,
-        borderRadius: BorderRadius.circular(AppDimensions.radiusMd),
-        border: Border.all(
-          color: isDark
-              ? Colors.white.withValues(alpha: 0.08)
-              : AppColors.primary.withValues(alpha: 0.10),
-        ),
-      ),
-      child: Text(
-        'No ${label.toLowerCase()} added yet.',
-        style: GoogleFonts.plusJakartaSans(
-          fontSize: 12,
-          color: AppColors.textSecondary(context),
-        ),
-      ),
-    );
-  }
-}
-
-class _MyProjectMediaGrid extends StatelessWidget {
-  const _MyProjectMediaGrid({
-    required this.items,
-    required this.onOpen,
-  });
+class _MediaThumbnailStrip extends StatelessWidget {
+  const _MediaThumbnailStrip({required this.items, required this.onTap});
 
   final List<_MyProjectMediaItem> items;
-  final ValueChanged<int> onOpen;
+  final ValueChanged<int> onTap;
 
   @override
   Widget build(BuildContext context) {
-    return GridView.builder(
-      itemCount: items.length,
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 2,
-        crossAxisSpacing: 10,
-        mainAxisSpacing: 10,
-        childAspectRatio: 1.35,
-      ),
-      itemBuilder: (context, index) {
-        final item = items[index];
-        return InkWell(
-          onTap: () => onOpen(index),
-          borderRadius: BorderRadius.circular(AppDimensions.radiusMd),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(AppDimensions.radiusMd),
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                _MyProjectMediaThumbnail(item: item),
-                Positioned(
-                  left: 8,
-                  bottom: 8,
-                  child: Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-                    decoration: BoxDecoration(
-                      color: Colors.black.withValues(alpha: 0.58),
-                      borderRadius:
-                          BorderRadius.circular(AppDimensions.radiusFull),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          item.isVideo
-                              ? Icons.play_arrow_rounded
-                              : Icons.zoom_out_map_rounded,
-                          size: 14,
-                          color: Colors.white,
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final shown = items.take(6).toList();
+    final extra = items.length - shown.length;
+
+    return SizedBox(
+      height: 82,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        itemCount: shown.length + (extra > 0 ? 1 : 0),
+        separatorBuilder: (_, __) => const SizedBox(width: 8),
+        itemBuilder: (context, index) {
+          if (index == shown.length) {
+            return GestureDetector(
+              onTap: () => onTap(shown.length),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(AppDimensions.radiusMd),
+                child: Container(
+                  width: 82,
+                  color: isDark
+                      ? Colors.white.withValues(alpha: 0.08)
+                      : AppColors.primaryTint10,
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text(
+                        '+$extra',
+                        style: GoogleFonts.spaceGrotesk(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                          color: AppColors.primary,
                         ),
-                        const SizedBox(width: 4),
-                        Text(
-                          item.isVideo ? 'Watch' : 'View',
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.white,
-                          ),
+                      ),
+                      Text(
+                        'more',
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 11,
+                          color: AppColors.primary,
                         ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
                 ),
-              ],
+              ),
+            );
+          }
+          final item = shown[index];
+          return GestureDetector(
+            onTap: () => onTap(index),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(AppDimensions.radiusMd),
+              child: SizedBox(
+                width: 82,
+                height: 82,
+                child: _MyProjectMediaThumbnail(item: item),
+              ),
             ),
-          ),
-        );
-      },
+          );
+        },
+      ),
     );
   }
 }
@@ -1258,20 +1394,8 @@ class _MyProjectMediaThumbnail extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     if (item.isVideo) {
-      return Container(
-        color: isDark
-            ? Colors.white.withValues(alpha: 0.05)
-            : AppColors.primaryTint10,
-        child: const Center(
-          child: Icon(
-            Icons.play_circle_outline_rounded,
-            size: 48,
-            color: AppColors.primary,
-          ),
-        ),
-      );
+      return _MyProjectVideoThumbnail(item: item);
     }
 
     if (isLocalMediaPath(item.source)) {
@@ -1290,6 +1414,184 @@ class _MyProjectMediaThumbnail extends StatelessWidget {
         if (progress == null) return child;
         return Container(color: AppColors.primaryTint10);
       },
+    );
+  }
+}
+
+class _MyProjectVideoThumbnail extends StatefulWidget {
+  const _MyProjectVideoThumbnail({required this.item});
+
+  final _MyProjectMediaItem item;
+
+  @override
+  State<_MyProjectVideoThumbnail> createState() =>
+      _MyProjectVideoThumbnailState();
+}
+
+class _MyProjectVideoThumbnailState extends State<_MyProjectVideoThumbnail> {
+  VideoPlayerController? _controller;
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _prepare();
+  }
+
+  @override
+  void didUpdateWidget(covariant _MyProjectVideoThumbnail oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.item.source != widget.item.source) {
+      _controller?.dispose();
+      _controller = null;
+      _loading = true;
+      _prepare();
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller?.dispose();
+    super.dispose();
+  }
+
+  Future<void> _prepare() async {
+    if (_isExternalMyProjectWebVideo(widget.item.source)) {
+      if (mounted) setState(() => _loading = false);
+      return;
+    }
+
+    try {
+      final source = widget.item.source;
+      final controller = isLocalMediaPath(source)
+          ? VideoPlayerController.file(File(_toFilePath(source)))
+          : VideoPlayerController.networkUrl(Uri.parse(source));
+      await controller.initialize();
+      await controller.setVolume(0);
+      await controller.seekTo(Duration.zero);
+      if (!mounted) {
+        await controller.dispose();
+        return;
+      }
+      setState(() {
+        _controller = controller;
+        _loading = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = _controller;
+    final webPoster = _myProjectWebVideoPosterUrl(widget.item.source);
+    final hasPoster = webPoster != null && webPoster.isNotEmpty;
+
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        if (controller != null && controller.value.isInitialized)
+          FittedBox(
+            fit: BoxFit.cover,
+            child: SizedBox(
+              width: controller.value.size.width,
+              height: controller.value.size.height,
+              child: VideoPlayer(controller),
+            ),
+          )
+        else if (hasPoster)
+          Image.network(
+            webPoster,
+            fit: BoxFit.cover,
+            errorBuilder: (_, __, ___) => _videoFallback(),
+          )
+        else
+          _videoFallback(),
+        DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [
+                Colors.black.withValues(alpha: 0.04),
+                Colors.black.withValues(alpha: 0.18),
+                Colors.black.withValues(alpha: 0.52),
+              ],
+            ),
+          ),
+        ),
+        Center(
+          child: Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: 0.58),
+              shape: BoxShape.circle,
+              border: Border.all(
+                color: Colors.white.withValues(alpha: 0.70),
+                width: 1.1,
+              ),
+            ),
+            child: const Icon(
+              Icons.play_arrow_rounded,
+              color: Colors.white,
+              size: 24,
+            ),
+          ),
+        ),
+        Positioned(
+          left: 6,
+          right: 6,
+          bottom: 6,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: 0.56),
+              borderRadius: BorderRadius.circular(AppDimensions.radiusFull),
+            ),
+            child: Text(
+              _loading ? 'Loading' : 'Video',
+              textAlign: TextAlign.center,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 9,
+                fontWeight: FontWeight.w800,
+                color: Colors.white,
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _videoFallback() {
+    return Container(
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          colors: [Color(0xFF102A43), Color(0xFF2563EB)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+      ),
+      child: Center(
+        child: _loading
+            ? const SizedBox(
+                width: 22,
+                height: 22,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2.2,
+                  color: Colors.white,
+                ),
+              )
+            : Icon(
+                Icons.video_library_rounded,
+                size: 28,
+                color: Colors.white.withValues(alpha: 0.84),
+              ),
+      ),
     );
   }
 }
@@ -1926,4 +2228,37 @@ bool _isExternalMyProjectWebVideo(String url) {
   return lower.contains('youtube.com') ||
       lower.contains('youtu.be') ||
       lower.contains('vimeo.com');
+}
+
+String? _myProjectWebVideoPosterUrl(String url) {
+  final youtubeId = _myProjectYoutubeVideoId(url);
+  if (youtubeId != null && youtubeId.isNotEmpty) {
+    return 'https://img.youtube.com/vi/$youtubeId/hqdefault.jpg';
+  }
+  return null;
+}
+
+String? _myProjectYoutubeVideoId(String url) {
+  final uri = Uri.tryParse(url);
+  if (uri == null) return null;
+
+  final host = uri.host.toLowerCase();
+  if (host.contains('youtu.be')) {
+    final id = uri.pathSegments.isNotEmpty ? uri.pathSegments.first : '';
+    return id.isEmpty ? null : id;
+  }
+  if (host.contains('youtube.com')) {
+    final byQuery = uri.queryParameters['v'];
+    if (byQuery != null && byQuery.isNotEmpty) return byQuery;
+    final segments = uri.pathSegments;
+    final embedIndex = segments.indexOf('embed');
+    if (embedIndex >= 0 && embedIndex + 1 < segments.length) {
+      return segments[embedIndex + 1];
+    }
+    final shortsIndex = segments.indexOf('shorts');
+    if (shortsIndex >= 0 && shortsIndex + 1 < segments.length) {
+      return segments[shortsIndex + 1];
+    }
+  }
+  return null;
 }

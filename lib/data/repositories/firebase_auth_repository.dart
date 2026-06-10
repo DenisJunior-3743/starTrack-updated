@@ -26,6 +26,7 @@ import 'package:flutter/foundation.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import '../../core/constants/must_validators.dart';
 import '../../core/errors/failures.dart';
 import '../../core/router/route_guards.dart' show UserRole;
 import '../local/dao/user_dao.dart';
@@ -67,7 +68,6 @@ class FirebaseAuthRepository implements AuthRepository {
 
   // ── Domain enforcement ────────────────────────────────────────────────────
 
-
   bool _isAllowedRegistrationEmail(String email) {
     final domain = email.split('@').last.toLowerCase();
     return _registrationDomains.contains(domain);
@@ -78,11 +78,12 @@ class FirebaseAuthRepository implements AuthRepository {
     if (normalized.endsWith('@std.must.ac.ug')) {
       return UserRole.student;
     }
-    if (normalized.endsWith('@staff.must.ac.ug')) {
-      return UserRole.lecturer;
-    }
-    if (normalized.endsWith('@must.ac.ug')) {
+    if (MustValidators.isAdminEmail(normalized)) {
       return UserRole.admin;
+    }
+    if (normalized.endsWith('@staff.must.ac.ug') ||
+        normalized.endsWith('@must.ac.ug')) {
+      return UserRole.lecturer;
     }
     return UserRole.guest;
   }
@@ -103,8 +104,7 @@ class FirebaseAuthRepository implements AuthRepository {
       }
 
       // Fallback: fetch from Firestore
-      final doc =
-          await _firestore.collection('users').doc(fbUser.uid).get();
+      final doc = await _firestore.collection('users').doc(fbUser.uid).get();
       if (!doc.exists || doc.data() == null) {
         final bootstrapped = await _bootstrapMissingUserFromAuth(fbUser);
         return Right(bootstrapped);
@@ -141,7 +141,9 @@ class FirebaseAuthRepository implements AuthRepository {
       );
 
       final fbUser = credential.user;
-      if (fbUser == null) return const Left(UnexpectedFailure('No user returned'));
+      if (fbUser == null) {
+        return const Left(UnexpectedFailure('No user returned'));
+      }
 
       // Email verification gate skipped — SMTP not configured yet.
       // Restore once institutional email relay is live.
@@ -176,10 +178,10 @@ class FirebaseAuthRepository implements AuthRepository {
       if (googleUser == null) return const Left(AuthCancelledFailure());
 
       // MUST domain restriction
-        if (!_isAllowedRegistrationEmail(googleUser.email)) {
+      if (!_isAllowedRegistrationEmail(googleUser.email)) {
         await _googleSignIn.signOut();
         return const Left(DomainRestrictedFailure(
-          'Only @must.ac.ug, @std.must.ac.ug, and @staff.must.ac.ug accounts are allowed.'));
+            'Only @must.ac.ug, @std.must.ac.ug, and @staff.must.ac.ug accounts are allowed.'));
       }
 
       final googleAuth = await googleUser.authentication;
@@ -188,10 +190,11 @@ class FirebaseAuthRepository implements AuthRepository {
         idToken: googleAuth.idToken,
       );
 
-      final fbCredential =
-          await _firebaseAuth.signInWithCredential(credential);
+      final fbCredential = await _firebaseAuth.signInWithCredential(credential);
       final fbUser = fbCredential.user;
-      if (fbUser == null) return const Left(UnexpectedFailure('No user returned'));
+      if (fbUser == null) {
+        return const Left(UnexpectedFailure('No user returned'));
+      }
 
       // First-time Google login: create user document in Firestore + SQLite
       if (fbCredential.additionalUserInfo?.isNewUser ?? false) {
@@ -229,12 +232,11 @@ class FirebaseAuthRepository implements AuthRepository {
 
       if (!_isAllowedRegistrationEmail(email)) {
         return const Left(DomainRestrictedFailure(
-        'Only @must.ac.ug, @std.must.ac.ug, or @staff.must.ac.ug email addresses are allowed.'));
+            'Only @must.ac.ug, @std.must.ac.ug, or @staff.must.ac.ug email addresses are allowed.'));
       }
 
       // Create Firebase Auth account
-      final credential =
-          await _firebaseAuth.createUserWithEmailAndPassword(
+      final credential = await _firebaseAuth.createUserWithEmailAndPassword(
         email: email,
         password: password,
       );
@@ -288,7 +290,9 @@ class FirebaseAuthRepository implements AuthRepository {
 
       return Right(user);
     } on fb.FirebaseAuthException catch (e) {
-      if (e.code == 'email-already-in-use' && email != null && password != null) {
+      if (e.code == 'email-already-in-use' &&
+          email != null &&
+          password != null) {
         final recovered = await _recoverExistingAccountAndBootstrapProfile(
           email: email,
           password: password,
@@ -455,18 +459,14 @@ class FirebaseAuthRepository implements AuthRepository {
       }
 
       // Fetch from Firestore
-      final doc = await _firestore
-          .collection('users')
-          .doc(fbUser.uid)
-          .get();
+      final doc = await _firestore.collection('users').doc(fbUser.uid).get();
 
       if (!doc.exists || doc.data() == null) {
         final bootstrapped = await _bootstrapMissingUserFromAuth(fbUser);
         return Right(bootstrapped);
       }
 
-      final user =
-          UserModel.fromJson({'id': doc.id, ...doc.data()!});
+      final user = UserModel.fromJson({'id': doc.id, ...doc.data()!});
       final reconciled = await _reconcileUserRole(user, fbUser.email);
       return Right(reconciled);
     } catch (e) {
@@ -529,7 +529,8 @@ class FirebaseAuthRepository implements AuthRepository {
           .set(user.toJson(), SetOptions(merge: true));
       return;
     } catch (firestoreError) {
-      debugPrint('⚠️ Firestore users write failed, queuing sync: $firestoreError');
+      debugPrint(
+          '⚠️ Firestore users write failed, queuing sync: $firestoreError');
     }
 
     try {
@@ -559,7 +560,8 @@ class FirebaseAuthRepository implements AuthRepository {
     try {
       await fbUser.delete();
     } catch (error) {
-      debugPrint('⚠️ Failed to delete partially provisioned auth user ${user.id}: $error');
+      debugPrint(
+          '⚠️ Failed to delete partially provisioned auth user ${user.id}: $error');
       try {
         await _firebaseAuth.signOut();
       } catch (_) {}
@@ -632,12 +634,10 @@ class FirebaseAuthRepository implements AuthRepository {
 
       final now = DateTime.now();
       final inferredRole = _inferRoleFromEmail(email);
-      final requestedRole = data['role'] == 'lecturer'
-          ? UserRole.lecturer
-          : UserRole.student;
-      final resolvedRole = inferredRole == UserRole.guest
-          ? requestedRole
-          : inferredRole;
+      final requestedRole =
+          data['role'] == 'lecturer' ? UserRole.lecturer : UserRole.student;
+      final resolvedRole =
+          inferredRole == UserRole.guest ? requestedRole : inferredRole;
 
       final user = UserModel(
         id: fbUser.uid,
@@ -678,7 +678,8 @@ class FirebaseAuthRepository implements AuthRepository {
     }
   }
 
-  Future<UserModel> _reconcileUserRole(UserModel user, String? authEmail) async {
+  Future<UserModel> _reconcileUserRole(
+      UserModel user, String? authEmail) async {
     final email = (authEmail ?? user.email).trim();
     final inferredRole = _inferRoleFromEmail(email);
 
@@ -716,17 +717,17 @@ class FirebaseAuthRepository implements AuthRepository {
 
   Failure _mapFirebaseAuthError(fb.FirebaseAuthException e) {
     return switch (e.code) {
-      'user-not-found'           => const UserNotFoundFailure(),
-      'wrong-password'           => const InvalidCredentialsFailure(),
-      'invalid-credential'       => const InvalidCredentialsFailure(),
-      'email-already-in-use'     => const EmailAlreadyInUseFailure(),
-      'weak-password'            => const WeakPasswordFailure(),
-      'invalid-email'            => const InvalidEmailFailure(),
-      'user-disabled'            => const AccountDisabledFailure(),
-      'too-many-requests'        => const RateLimitFailure(),
-      'network-request-failed'   => const NetworkFailure(),
-      'requires-recent-login'    => const SessionExpiredFailure(),
-      _                          => UnexpectedFailure(e.message ?? e.code),
+      'user-not-found' => const UserNotFoundFailure(),
+      'wrong-password' => const InvalidCredentialsFailure(),
+      'invalid-credential' => const InvalidCredentialsFailure(),
+      'email-already-in-use' => const EmailAlreadyInUseFailure(),
+      'weak-password' => const WeakPasswordFailure(),
+      'invalid-email' => const InvalidEmailFailure(),
+      'user-disabled' => const AccountDisabledFailure(),
+      'too-many-requests' => const RateLimitFailure(),
+      'network-request-failed' => const NetworkFailure(),
+      'requires-recent-login' => const SessionExpiredFailure(),
+      _ => UnexpectedFailure(e.message ?? e.code),
     };
   }
 }

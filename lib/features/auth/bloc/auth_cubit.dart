@@ -37,6 +37,7 @@
 
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:equatable/equatable.dart';
 
@@ -297,20 +298,29 @@ class AuthCubit extends Cubit<AuthState> {
 
   Future<void> logout() async {
     final currentUid = currentUser?.id;
-    try {
+    _emitUnauthenticated();
+
+    unawaited(() async {
       if (currentUid != null && currentUid.isNotEmpty) {
         try {
-          await _fcmService?.removeTokenForUser(currentUid);
-        } catch (_) {
+          await _fcmService
+              ?.removeTokenForUser(currentUid)
+              .timeout(const Duration(seconds: 3));
+        } catch (error) {
           // Token cleanup should not block logout.
+          debugPrint('[AuthCubit] FCM token cleanup skipped: $error');
         }
       }
-      await _repo.logout();
-    } catch (_) {
-      // Even if logout fails remotely, clear local state
-    } finally {
-      _emitUnauthenticated();
-    }
+      final result = await _repo.logout().timeout(const Duration(seconds: 5));
+      result.fold(
+        (failure) => debugPrint('[AuthCubit] Logout cleanup failed: '
+            '${failure.message}'),
+        (_) {},
+      );
+    }()
+        .catchError((Object error) {
+      debugPrint('[AuthCubit] Logout cleanup failed: $error');
+    }));
   }
 
   // ── Helpers ───────────────────────────────────────────────────────────────

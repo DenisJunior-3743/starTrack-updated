@@ -1,0 +1,42 @@
+@startuml MUST_StarTrack_Sequence_PostSync
+!theme plain
+skinparam shadowing false
+skinparam defaultFontName Segoe UI
+skinparam linetype ortho
+
+title Sequence Diagram - Student Creates Project (Local-first + Sync)
+
+actor Student
+participant "Create Post Screen" as UI
+participant "FeedCubit" as Feed
+participant "PostDao" as PostDao
+participant "SyncQueueDao" as Queue
+participant "SyncService" as Sync
+participant "Cloudinary" as Cloudinary
+participant "Cloud Firestore" as Firestore
+
+Student -> UI: Fill post form and submit
+UI -> Feed: createOrUpdatePost(data)
+Feed -> PostDao: save post locally
+PostDao --> Feed: local save success
+Feed -> Queue: enqueue sync job (post upsert)
+Queue --> Feed: queued
+Feed --> UI: show success immediately
+UI --> Student: Post visible in feed
+
+alt Online and authenticated
+  Sync -> Queue: fetch pending jobs
+  Queue --> Sync: return post job
+  Sync -> Cloudinary: upload media (if any)
+  Cloudinary --> Sync: media URLs
+  Sync -> Firestore: upsert post document
+  Firestore --> Sync: write success
+  Sync -> Queue: mark job completed
+else Offline or unauthenticated
+  Sync -> Queue: defer and retry later
+end
+
+Sync -> PostDao: update sync status
+PostDao --> Sync: updated
+
+@enduml

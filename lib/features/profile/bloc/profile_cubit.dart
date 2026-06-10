@@ -39,6 +39,7 @@ import '../../../data/models/profile_model.dart';
 import '../../../data/models/user_model.dart';
 import '../../../data/remote/cloudinary_service.dart';
 import '../../../data/remote/firestore_service.dart';
+import '../../../core/router/route_guards.dart' show UserRole;
 import '../../auth/bloc/auth_cubit.dart';
 
 // â”€â”€ States â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -343,6 +344,8 @@ class ProfileCubit extends Cubit<ProfileState> {
   /// resulting URL replaces [photoUrl].
   Future<void> updateProfile({
     required String displayName,
+    String? email,
+    UserRole? role,
     String? bio,
     String? faculty,
     String? programme,
@@ -357,6 +360,7 @@ class ProfileCubit extends Cubit<ProfileState> {
     if (current is! ProfileLoaded) return;
 
     final isAdminEditor = _authCubit.isAdmin;
+    final canEditIdentity = isAdminEditor && !current.isOwnProfile;
     if (!current.isOwnProfile && !isAdminEditor) {
       emit(const ProfileError(
           'You do not have permission to edit this profile.'));
@@ -402,7 +406,14 @@ class ProfileCubit extends Cubit<ProfileState> {
         profileVisibility: visibility,
         updatedAt: now,
       );
+      final nextRole =
+          role == UserRole.lecturer || role == UserRole.admin ? role : null;
       final updated = current.user.copyWith(
+        email: canEditIdentity && email != null && email.trim().isNotEmpty
+            ? email.trim().toLowerCase()
+            : current.user.email,
+        role:
+            canEditIdentity && nextRole != null ? nextRole : current.user.role,
         displayName: displayName,
         photoUrl: resolvedPhotoUrl,
         updatedAt: now,
@@ -414,6 +425,20 @@ class ProfileCubit extends Cubit<ProfileState> {
 
       // 2. Push to Firestore immediately (profile changes are user-critical)
       try {
+        final identityChanged = updated.email != current.user.email ||
+            updated.role != current.user.role;
+        if (canEditIdentity && identityChanged) {
+          try {
+            await _firestore.updateManagedUserIdentity(
+              userId: updated.id,
+              email: updated.email,
+              role: updated.role,
+            );
+          } catch (e) {
+            debugPrint(
+                '[ProfileCubit] Auth identity sync skipped; Firestore profile will still update: $e');
+          }
+        }
         await _firestore.setUser(updated);
       } catch (e) {
         debugPrint(

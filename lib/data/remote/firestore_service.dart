@@ -29,9 +29,14 @@
 import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:dio/dio.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
+import '../../core/router/route_guards.dart' show UserRole;
 import '../models/user_model.dart';
 import '../models/post_model.dart';
+import '../models/lecturer_student_rating_model.dart';
 import '../models/faculty_model.dart';
 import '../models/course_model.dart';
 import '../models/group_model.dart';
@@ -83,10 +88,50 @@ class FirestoreService {
       _db.collection('group_members');
   CollectionReference<Map<String, dynamic>> get _recommendationLogs =>
       _db.collection('recommendation_logs');
+  CollectionReference<Map<String, dynamic>> get _lecturerStudentRatings =>
+      _db.collection('lecturer_student_ratings');
+  CollectionReference<Map<String, dynamic>> get _activityLogs =>
+      _db.collection('activity_logs');
   CollectionReference<Map<String, dynamic>> get _userRecommendations =>
       _db.collection('user_recommendations');
   CollectionReference<Map<String, dynamic>> get _comments =>
       _db.collection('comments');
+
+  Future<void> setLecturerStudentRating(
+    LecturerStudentRatingModel rating,
+  ) async {
+    await _lecturerStudentRatings.doc(rating.id).set(
+      {
+        ...rating.toJson(),
+        'server_ts': FieldValue.serverTimestamp(),
+      },
+      SetOptions(merge: true),
+    );
+  }
+
+  Future<List<LecturerStudentRatingModel>> getLecturerStudentRatings({
+    int limit = 5000,
+  }) async {
+    try {
+      final snapshot = await _lecturerStudentRatings
+          .orderBy('updated_at', descending: true)
+          .limit(limit)
+          .get(const GetOptions(source: Source.serverAndCache));
+      return snapshot.docs
+          .map((doc) => LecturerStudentRatingModel.fromJson({
+                'id': doc.id,
+                ...doc.data(),
+              }))
+          .where((rating) =>
+              rating.lecturerId.isNotEmpty &&
+              rating.studentId.isNotEmpty &&
+              rating.stars > 0)
+          .toList(growable: false);
+    } catch (error) {
+      debugPrint('[FirestoreService] lecturer ratings unavailable: $error');
+      return const <LecturerStudentRatingModel>[];
+    }
+  }
 
   // ── User pre-computed recommendations (from mobile app) ─────────────────────────
 
@@ -175,14 +220,57 @@ class FirestoreService {
     int limit = 200,
   }) async {
     final safeLimit = limit <= 0 ? 200 : limit;
-    final snapshot = await _recommendationLogs
-        .orderBy('logged_at', descending: true)
-        .limit(safeLimit)
-        .get(const GetOptions(source: Source.serverAndCache));
+    try {
+      final snapshot = await _recommendationLogs
+          .orderBy('logged_at', descending: true)
+          .limit(safeLimit)
+          .get(const GetOptions(source: Source.serverAndCache));
 
-    return snapshot.docs
-        .map((doc) => {'id': doc.id, ...doc.data()})
-        .toList(growable: false);
+      return snapshot.docs
+          .map((doc) => {'id': doc.id, ...doc.data()})
+          .toList(growable: false);
+    } on FirebaseException catch (error) {
+      debugPrint(
+        '[FirestoreService] recommendation_logs unavailable: ${error.code}',
+      );
+      return const <Map<String, dynamic>>[];
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> getRecentActivityLogs({
+    int limit = 500,
+  }) async {
+    final safeLimit = limit <= 0 ? 500 : limit;
+    try {
+      final snapshot = await _activityLogs
+          .orderBy('created_at', descending: true)
+          .limit(safeLimit)
+          .get(const GetOptions(source: Source.serverAndCache));
+
+      return snapshot.docs
+          .map((doc) => {'id': doc.id, ...doc.data()})
+          .toList(growable: false);
+    } on FirebaseException catch (error) {
+      debugPrint(
+        '[FirestoreService] activity_logs unavailable: ${error.code}',
+      );
+      return const <Map<String, dynamic>>[];
+    }
+  }
+
+  Stream<List<Map<String, dynamic>>> watchRecentActivityLogs({
+    int limit = 500,
+  }) {
+    final safeLimit = limit <= 0 ? 500 : limit;
+    return _activityLogs
+        .orderBy('created_at', descending: true)
+        .limit(safeLimit)
+        .snapshots()
+        .map(
+          (snapshot) => snapshot.docs
+              .map((doc) => {'id': doc.id, ...doc.data()})
+              .toList(growable: false),
+        );
   }
 
   Future<void> setPostRating({
@@ -414,6 +502,49 @@ class FirestoreService {
     await _users.doc(user.id).set(user.toJson(), SetOptions(merge: true));
   }
 
+  /// Best-effort admin identity update through Cloud Functions.
+  ///
+  /// Firestore remains the app source of truth for profile reads, but Firebase
+  /// Auth owns the actual login email and custom role claims. This method lets
+  /// the admin panel keep both in sync when the backend function is deployed.
+  Future<void> updateManagedUserIdentity({
+    required String userId,
+    required String email,
+    required UserRole role,
+  }) async {
+    final authUser = FirebaseAuth.instance.currentUser;
+    final idToken = await authUser?.getIdToken();
+    final projectId = Firebase.app().options.projectId;
+    if (idToken == null || idToken.isEmpty || projectId.isEmpty) {
+      throw StateError('Missing Firebase session for admin identity update.');
+    }
+
+    final response = await Dio().post<Map<String, dynamic>>(
+      'https://us-central1-$projectId.cloudfunctions.net/updateManagedUserIdentity',
+      data: {
+        'userId': userId,
+        'email': email.trim().toLowerCase(),
+        'role': role.name,
+      },
+      options: Options(
+        headers: {
+          'Authorization': 'Bearer $idToken',
+          'Content-Type': 'application/json',
+        },
+        sendTimeout: const Duration(seconds: 12),
+        receiveTimeout: const Duration(seconds: 12),
+      ),
+    );
+
+    if (response.statusCode == null ||
+        response.statusCode! < 200 ||
+        response.statusCode! >= 300) {
+      throw StateError(
+        'Identity update failed with status ${response.statusCode}.',
+      );
+    }
+  }
+
   String _firestoreDateToIso(dynamic value, {DateTime? fallback}) {
     if (value is Timestamp) {
       return value.toDate().toIso8601String();
@@ -428,6 +559,14 @@ class FirestoreService {
       }
     }
     return (fallback ?? DateTime.now()).toIso8601String();
+  }
+
+  DateTime? _timestampToDateTime(dynamic value) {
+    if (value is Timestamp) return value.toDate();
+    if (value is DateTime) return value;
+    if (value is String) return DateTime.tryParse(value.trim());
+    if (value is int) return DateTime.fromMillisecondsSinceEpoch(value);
+    return null;
   }
 
   UserModel _decodeUserDoc(DocumentSnapshot<Map<String, dynamic>> doc) {
@@ -466,17 +605,32 @@ class FirestoreService {
     });
   }
 
+  bool _isDeletedUserData(Map<String, dynamic>? data) {
+    if (data == null) return false;
+    final raw = data['is_deleted'] ?? data['isDeleted'];
+    if (raw is bool) return raw;
+    if (raw is num) return raw != 0;
+    if (raw is String) return raw.trim().toLowerCase() == 'true';
+    return false;
+  }
+
   /// Fetches a single user. Returns null if not found.
   Future<UserModel?> getUser(String userId) async {
     final doc = await _users.doc(userId).get();
-    if (!doc.exists || doc.data() == null) return null;
+    if (!doc.exists || doc.data() == null || _isDeletedUserData(doc.data())) {
+      return null;
+    }
     return _decodeUserDoc(doc);
   }
 
   /// Streams profile changes for real-time profile screen updates (Phase 6).
   Stream<UserModel?> watchUser(String userId) {
     return _users.doc(userId).snapshots().map((snap) {
-      if (!snap.exists || snap.data() == null) return null;
+      if (!snap.exists ||
+          snap.data() == null ||
+          _isDeletedUserData(snap.data())) {
+        return null;
+      }
       return _decodeUserDoc(snap);
     });
   }
@@ -592,6 +746,143 @@ class FirestoreService {
     await _posts.doc(postId).delete();
   }
 
+  Future<void> requestPostDeletion({
+    required String postId,
+    required String requesterId,
+    required String requestId,
+    required String reason,
+    String? requesterName,
+    String? postTitle,
+    String? authorId,
+  }) async {
+    final cleanReason =
+        reason.trim().isEmpty ? 'Author deletion request' : reason.trim();
+    final batch = _db.batch();
+    final postRef = _posts.doc(postId);
+    final requestRef = _db.collection('moderation_queue').doc(requestId);
+
+    batch.update(postRef, {
+      'is_archived': true,
+      'deletion_requested': true,
+      'deletion_requested_by': requesterId,
+      'deletion_request_reason': cleanReason,
+      'deletion_requested_at': FieldValue.serverTimestamp(),
+      'updated_at': FieldValue.serverTimestamp(),
+    });
+
+    batch.set(
+      requestRef,
+      {
+        'id': requestId,
+        'post_id': postId,
+        'reporter_id': requesterId,
+        'requester_id': requesterId,
+        if (requesterName != null && requesterName.trim().isNotEmpty)
+          'requester_name': requesterName.trim(),
+        if (postTitle != null && postTitle.trim().isNotEmpty)
+          'post_title': postTitle.trim(),
+        if (authorId != null && authorId.trim().isNotEmpty)
+          'author_id': authorId.trim(),
+        'reason': cleanReason,
+        'type': 'author_delete_request',
+        'status': 'pending',
+        'suspicion_score': 0.0,
+        'created_at': FieldValue.serverTimestamp(),
+        'updated_at': FieldValue.serverTimestamp(),
+      },
+      SetOptions(merge: true),
+    );
+
+    await batch.commit();
+  }
+
+  Future<List<Map<String, dynamic>>> getPendingPostDeletionRequests({
+    int limit = 80,
+  }) async {
+    try {
+      final snapshot = await _db
+          .collection('moderation_queue')
+          .where('type', isEqualTo: 'author_delete_request')
+          .limit(limit <= 0 ? 80 : limit)
+          .get(const GetOptions(source: Source.serverAndCache));
+
+      final rows = snapshot.docs
+          .map((doc) => {'id': doc.id, ...doc.data()})
+          .where((row) => row['status'] == 'pending')
+          .toList(growable: false);
+
+      rows.sort((a, b) {
+        final left = _timestampToDateTime(a['created_at']) ??
+            DateTime.fromMillisecondsSinceEpoch(0);
+        final right = _timestampToDateTime(b['created_at']) ??
+            DateTime.fromMillisecondsSinceEpoch(0);
+        return right.compareTo(left);
+      });
+      return rows;
+    } catch (error) {
+      debugPrint('[FirestoreService] deletion requests unavailable: $error');
+      return const <Map<String, dynamic>>[];
+    }
+  }
+
+  Future<void> deletePostCascade(String postId) async {
+    if (postId.trim().isEmpty) return;
+    final cleanPostId = postId.trim();
+    final postRef = _posts.doc(cleanPostId);
+
+    await _deleteQueryDocs(postRef.collection('likes'));
+    await _deleteQueryDocs(postRef.collection('dislikes'));
+    await _deleteQueryDocs(_comments.where('post_id', isEqualTo: cleanPostId));
+    await _deleteQueryDocs(
+      _db.collection('post_views').where('post_id', isEqualTo: cleanPostId),
+    );
+    await _deleteQueryDocs(
+      _postRatings.where('post_id', isEqualTo: cleanPostId),
+    );
+    await _deleteQueryDocs(
+      _db.collection('post_joins').where('post_id', isEqualTo: cleanPostId),
+    );
+    await _deleteQueryDocs(
+      _collabRequests.where('post_id', isEqualTo: cleanPostId),
+    );
+    await _deleteQueryDocs(
+      _db
+          .collection('moderation_queue')
+          .where('post_id', isEqualTo: cleanPostId),
+    );
+    await _deleteQueryDocs(
+      _activityLogs.where('entity_id', isEqualTo: cleanPostId),
+    );
+    await _deleteQueryDocs(
+      _activityLogs.where('target_id', isEqualTo: cleanPostId),
+    );
+    await _deleteQueryDocs(
+      _recommendationLogs.where('item_id', isEqualTo: cleanPostId),
+    );
+    await _deleteQueryDocs(
+      _notifications.where('entity_id', isEqualTo: cleanPostId),
+    );
+
+    await postRef.delete();
+  }
+
+  Future<int> _deleteQueryDocs(Query<Map<String, dynamic>> query) async {
+    var deleted = 0;
+    while (true) {
+      final snapshot = await query.limit(400).get();
+      if (snapshot.docs.isEmpty) return deleted;
+
+      final batch = _db.batch();
+      for (final doc in snapshot.docs) {
+        batch.delete(doc.reference);
+      }
+      await batch.commit();
+      deleted += snapshot.docs.length;
+
+      if (snapshot.docs.length < 400) return deleted;
+    }
+  }
+
   /// Toggles a like on a post using Firestore transaction
   /// (prevents race conditions when multiple users like simultaneously).
   Future<void> toggleLike({
@@ -651,18 +942,20 @@ class FirestoreService {
     bool includePendingForAdmin = false,
   }) async {
     debugPrint('[FirestoreService] getRecentPosts(limit=$limit) starting');
+    final safeLimit = limit <= 0 ? 50 : limit;
+
+    if (!includePendingForAdmin) {
+      final posts = await _getRecentApprovedOrUnmoderatedPosts(safeLimit);
+      debugPrint('[FirestoreService] returning ${posts.length} hydrated posts');
+      return posts;
+    }
 
     // The security rules require is_archived == false.
     // If we don't include this filter, the entire query is rejected.
     Query<Map<String, dynamic>> query = _posts
         .where('is_archived', isEqualTo: false)
         .orderBy('created_at', descending: true)
-        .limit(limit);
-
-    if (!includePendingForAdmin) {
-      // Firestore whereIn cannot contain null.
-      query = query.where('moderation_status', isEqualTo: 'approved');
-    }
+        .limit(safeLimit);
 
     final snapshot =
         await query.get(const GetOptions(source: Source.serverAndCache));
@@ -701,6 +994,101 @@ class FirestoreService {
 
     posts.sort((left, right) => right.createdAt.compareTo(left.createdAt));
     debugPrint('[FirestoreService] returning ${posts.length} hydrated posts');
+    return posts;
+  }
+
+  Future<List<PostModel>> _getRecentApprovedOrUnmoderatedPosts(
+    int limit,
+  ) async {
+    final approved = await _getRecentPostsForModeration(
+      limit: limit,
+      moderationStatus: 'approved',
+    );
+    final unmoderated = await _getRecentPostsForModeration(
+      limit: limit,
+      moderationStatus: null,
+    );
+
+    final merged = <String, PostModel>{
+      for (final post in approved) post.id: post,
+      for (final post in unmoderated) post.id: post,
+    };
+    final posts = merged.values.toList(growable: false)
+      ..sort((left, right) => right.createdAt.compareTo(left.createdAt));
+    return posts.take(limit).toList(growable: false);
+  }
+
+  Future<List<PostModel>> _getRecentPostsForModeration({
+    required int limit,
+    required String? moderationStatus,
+    bool ordered = true,
+  }) async {
+    Query<Map<String, dynamic>> query =
+        _posts.where('is_archived', isEqualTo: false).limit(limit);
+
+    query = moderationStatus == null
+        ? query.where('moderation_status', isNull: true)
+        : query.where('moderation_status', isEqualTo: moderationStatus);
+
+    if (ordered) {
+      query = query.orderBy('created_at', descending: true);
+    }
+
+    try {
+      final snapshot =
+          await query.get(const GetOptions(source: Source.serverAndCache));
+      return _decodePostDocs(snapshot.docs);
+    } on FirebaseException catch (error) {
+      if (ordered && error.code == 'failed-precondition') {
+        debugPrint(
+          '[FirestoreService] getRecentPosts missing composite index for '
+          'moderation_status=$moderationStatus; retrying without orderBy',
+        );
+        return _getRecentPostsForModeration(
+          limit: limit,
+          moderationStatus: moderationStatus,
+          ordered: false,
+        );
+      }
+      if (error.code == 'permission-denied') {
+        debugPrint(
+          '[FirestoreService] getRecentPosts denied for '
+          'moderation_status=$moderationStatus',
+        );
+        return const <PostModel>[];
+      }
+      rethrow;
+    }
+  }
+
+  List<PostModel> _decodePostDocs(
+    Iterable<QueryDocumentSnapshot<Map<String, dynamic>>> docs,
+  ) {
+    final posts = <PostModel>[];
+    for (final doc in docs) {
+      try {
+        final data = doc.data();
+        debugPrint(
+          '[FirestoreService] reading post=${doc.id} '
+          'keys=${data.keys.toList()} '
+          'is_archived=${data['is_archived']} '
+          'isArchived=${data['isArchived']} '
+          'moderation_status=${data['moderation_status']} '
+          'moderationStatus=${data['moderationStatus']}',
+        );
+
+        final post = PostModel.fromJson({'id': doc.id, ...data});
+        if (post.isArchived) {
+          debugPrint('[FirestoreService] skipping archived post=${doc.id}');
+          continue;
+        }
+
+        posts.add(post);
+      } catch (error, stackTrace) {
+        debugPrint('[FirestoreService] unreadable post ${doc.id}: $error');
+        debugPrint('$stackTrace');
+      }
+    }
     return posts;
   }
 
@@ -746,7 +1134,8 @@ class FirestoreService {
                 .map((doc) => PostModel.fromJson({'id': doc.id, ...doc.data()}))
                 .where((post) => !post.isArchived)
                 .toList(growable: false)
-              ..sort((left, right) => right.createdAt.compareTo(left.createdAt));
+              ..sort(
+                  (left, right) => right.createdAt.compareTo(left.createdAt));
             return posts;
           }
 
@@ -848,6 +1237,7 @@ class FirestoreService {
           await _users.where(FieldPath.documentId, whereIn: batch).get();
       for (final doc in snapshot.docs) {
         try {
+          if (_isDeletedUserData(doc.data())) continue;
           users.add(_decodeUserDoc(doc));
         } catch (error) {
           debugPrint(
@@ -866,6 +1256,7 @@ class FirestoreService {
       final users = <UserModel>[];
       for (final doc in snapshot.docs) {
         try {
+          if (_isDeletedUserData(doc.data())) continue;
           users.add(_decodeUserDoc(doc));
         } catch (error) {
           debugPrint(
@@ -890,6 +1281,7 @@ class FirestoreService {
           final users = <UserModel>[];
           for (final doc in cacheSnapshot.docs) {
             try {
+              if (_isDeletedUserData(doc.data())) continue;
               users.add(_decodeUserDoc(doc));
             } catch (decodeError) {
               debugPrint(
@@ -925,6 +1317,7 @@ class FirestoreService {
       final users = <UserModel>[];
       for (final doc in snap.docs) {
         try {
+          if (_isDeletedUserData(doc.data())) continue;
           users.add(_decodeUserDoc(doc));
         } catch (error) {
           debugPrint(
@@ -1120,11 +1513,8 @@ class FirestoreService {
       'updated_at': FieldValue.serverTimestamp(),
     }, SetOptions(merge: true));
 
-    // Wait for the server to confirm the writes (not just local-cache
-    // acceptance). This throws if the server rejects with permission-denied
-    // or any other error, surfacing it to the caller instead of silently
-    // failing behind offline persistence.
-    await _db.waitForPendingWrites();
+    // Do not block chat UX on a full pending-writes drain. The sync queue keeps
+    // retrying and surfacing failures while Firestore fans the write out.
   }
 
   /// Streams new messages in real-time for the chat screen.
@@ -1173,6 +1563,8 @@ class FirestoreService {
     final convoRef = _conversations.doc(conversationId);
     final snapshot = await convoRef.collection('messages').get();
 
+    final batch = _db.batch();
+    var updates = 0;
     for (final doc in snapshot.docs) {
       final data = doc.data();
       final senderId = data['sender_id'] as String?;
@@ -1180,7 +1572,11 @@ class FirestoreService {
       if (senderId == null || senderId == userId || isRead) {
         continue;
       }
-      await doc.reference.update({'is_read': true});
+      batch.update(doc.reference, {'is_read': true});
+      updates++;
+    }
+    if (updates > 0) {
+      await batch.commit();
     }
   }
 

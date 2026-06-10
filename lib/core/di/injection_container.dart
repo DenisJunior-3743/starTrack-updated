@@ -32,6 +32,7 @@ import 'package:get_it/get_it.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:dio/dio.dart';
 
@@ -55,6 +56,9 @@ import '../../data/local/dao/group_member_dao.dart';
 import '../../data/local/dao/sync_queue_dao.dart';
 import '../../data/local/dao/post_join_dao.dart';
 import '../../data/local/dao/recommendation_log_dao.dart';
+import '../../data/local/dao/lecturer_student_rating_dao.dart';
+import '../../data/local/dao/student_rank_snapshot_dao.dart';
+import '../../data/local/dao/profile_event_dao.dart';
 import '../../data/local/services/notification_preferences_service.dart';
 import '../../data/local/services/faculty_seeder.dart';
 
@@ -211,7 +215,10 @@ class InjectionContainer {
     // ── 4. DAOs (all singletons — one instance, shared across cubits) ───────
 
     sl.registerSingleton<UserDao>(UserDao());
-    sl.registerSingleton<ActivityLogDao>(ActivityLogDao());
+    sl.registerSingleton<SyncQueueDao>(SyncQueueDao());
+    sl.registerSingleton<ActivityLogDao>(
+      ActivityLogDao(syncQueueDao: sl<SyncQueueDao>()),
+    );
     sl.registerSingleton<PostDao>(PostDao());
     sl.registerSingleton<CommentDao>(CommentDao());
     sl.registerSingleton<MessageDao>(MessageDao());
@@ -220,8 +227,21 @@ class InjectionContainer {
     sl.registerSingleton<CourseDao>(CourseDao(sl<DatabaseHelper>()));
     sl.registerSingleton<GroupDao>(GroupDao());
     sl.registerSingleton<GroupMemberDao>(GroupMemberDao());
-    sl.registerSingleton<SyncQueueDao>(SyncQueueDao());
     sl.registerSingleton<PostJoinDao>(PostJoinDao());
+    sl.registerSingleton<StudentRankSnapshotDao>(StudentRankSnapshotDao());
+    sl.registerSingleton<ProfileEventDao>(ProfileEventDao());
+    sl.registerSingleton<LecturerStudentRatingDao>(
+      LecturerStudentRatingDao(
+        syncQueueDao: sl<SyncQueueDao>(),
+        userDao: sl<UserDao>(),
+      ),
+    );
+    // Notifier incremented every time a lecturer edits a student star rating.
+    // GlobalStudentRanksScreen listens to this to re-rank without a full reload.
+    sl.registerSingleton<ValueNotifier<int>>(
+      ValueNotifier<int>(0),
+      instanceName: 'lecturerRatingVersion',
+    );
 
     // Seed canonical MUST faculties + programs on first run (idempotent)
     await FacultySeeder.seed(
@@ -437,6 +457,9 @@ class InjectionContainer {
         userDao: sl<UserDao>(),
         recommenderService: sl<RecommenderService>(),
         recLogDao: sl<RecommendationLogDao>(),
+        ratingDao: sl<LecturerStudentRatingDao>(),
+        ratingVersionNotifier:
+            sl<ValueNotifier<int>>(instanceName: 'lecturerRatingVersion'),
       ),
     );
   }

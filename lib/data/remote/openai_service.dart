@@ -67,6 +67,12 @@ class OpenAiService {
     defaultValue: 'false',
   );
 
+  static const String _disableLocalProxyFallbackFromEnv =
+      String.fromEnvironment(
+    'OPENAI_DISABLE_LOCAL_PROXY_FALLBACK',
+    defaultValue: 'false',
+  );
+
   static const String _cloudFunctionsBaseUrlFromEnv = String.fromEnvironment(
     'OPENAI_CLOUD_FUNCTIONS_BASE_URL',
     defaultValue: '',
@@ -79,26 +85,40 @@ class OpenAiService {
 
   static final Map<String, String> _preferredEndpointByPath =
       <String, String>{};
-    static final Map<String, String> _lastEndpointErrorByPath =
+  static final Map<String, String> _lastEndpointErrorByPath =
       <String, String>{};
 
   static const String _localProxyLabel = 'Local Proxy';
   static const String _cloudFunctionLabel = 'Cloud Function';
   static const String _customProxyLabel = 'Custom Proxy';
+  static const String _directOpenAiLabel = 'Direct OpenAI';
   static const String _unknownSourceLabel = 'Unknown';
 
   bool get isConfigured {
-    return _rerankProxyCandidates.isNotEmpty ||
-      _chatbotProxyCandidates.isNotEmpty;
+    return _apiKey.isNotEmpty ||
+        _rerankProxyCandidates.isNotEmpty ||
+        _chatbotProxyCandidates.isNotEmpty;
   }
 
   bool get chatbotAiOnlyModeEnabled {
     return _chatbotAiOnlyModeFromEnv.toLowerCase().trim() == 'true';
   }
 
+  bool get _cloudFallbackDisabled {
+    return _disableCloudFallbackFromEnv.toLowerCase().trim() == 'true';
+  }
+
+  bool get _localProxyFallbackDisabled {
+    return _disableLocalProxyFallbackFromEnv.toLowerCase().trim() == 'true';
+  }
+
   String aiSourceLabelForPath(String path) {
-    final endpoint = _preferredEndpointByPath[path] ?? _configuredEndpointForPath(path);
+    final endpoint =
+        _preferredEndpointByPath[path] ?? _configuredEndpointForPath(path);
     if (endpoint == null || endpoint.trim().isEmpty) {
+      if (_apiKey.isNotEmpty && _localProxyFallbackDisabled) {
+        return _directOpenAiLabel;
+      }
       return _unknownSourceLabel;
     }
     final normalized = endpoint.toLowerCase();
@@ -138,7 +158,7 @@ class OpenAiService {
       return proxyResult;
     }
 
-    if (_apiKey.isEmpty || kIsWeb) return null;
+    if (_cloudFallbackDisabled || _apiKey.isEmpty || kIsWeb) return null;
 
     final response = await _dio.post(
       'https://api.openai.com/v1/chat/completions',
@@ -190,7 +210,7 @@ class OpenAiService {
     if (_hasRankingRows(proxy)) {
       return proxy;
     }
-    if (_apiKey.isEmpty || kIsWeb) return proxy;
+    if (_cloudFallbackDisabled || _apiKey.isEmpty || kIsWeb) return proxy;
 
     final prompt = '''
 Return strict JSON with key "ranking" as array of objects {"postId": string, "score": number, "reason": string}.
@@ -261,7 +281,7 @@ Posts: ${jsonEncode(posts)}
     if (_hasSkillClusters(proxy)) {
       return proxy;
     }
-    if (_apiKey.isEmpty || kIsWeb) return proxy;
+    if (_cloudFallbackDisabled || _apiKey.isEmpty || kIsWeb) return proxy;
 
     final prompt = '''
 Return strict JSON with keys:
@@ -310,7 +330,53 @@ Skills: ${jsonEncode(skills)}
   Future<Map<String, dynamic>?> validateProjectPost({
     required Map<String, dynamic> post,
   }) async {
-    return _validateProjectPostViaProxy(post: post);
+    final proxy = await _validateProjectPostViaProxy(post: post);
+    if (_hasProjectValidation(proxy)) {
+      return proxy;
+    }
+    if (_cloudFallbackDisabled || _apiKey.isEmpty || kIsWeb) return proxy;
+
+    final prompt = '''
+Return strict JSON only for MUST StarTrack project moderation.
+Required keys:
+- "decision": one of "approve", "reject", "needs_human"
+- "confidence": number between 0 and 1
+- "scores": object with integer 0-100 values for academic_relevance, originality, ownership_evidence, safety, completeness
+- "findings": string array
+- "evidence": string array
+- "final_take": short admin-facing summary
+
+Approve only student academic/innovation projects with clear ownership, plausible implementation detail, safe content, and evidence such as media, repo/demo links, named contribution, or process explanation.
+Reject unsafe, spam, non-academic, plagiarized, impersonated, clearly fake, or commercially abusive submissions.
+Use needs_human when ownership proof, originality, implementation detail, media/link evidence, or safety context is incomplete.
+Do not approve a post with empty ownershipAnswers unless the media/links strongly prove original work.
+
+Post: ${jsonEncode(post)}
+''';
+
+    final raw = await generateJson(prompt);
+    if (raw == null || raw.isEmpty) return proxy;
+
+    final normalizedRaw = _stripCodeFences(raw).trim();
+    try {
+      final decoded = jsonDecode(normalizedRaw);
+      if (decoded is Map<String, dynamic>) return decoded;
+      if (decoded is Map) return Map<String, dynamic>.from(decoded);
+    } catch (_) {
+      // Fall through to loose extraction.
+    }
+
+    final extracted = _extractFirstJsonObject(normalizedRaw);
+    if (extracted == null) return proxy;
+    try {
+      final decoded = jsonDecode(extracted);
+      if (decoded is Map<String, dynamic>) return decoded;
+      if (decoded is Map) return Map<String, dynamic>.from(decoded);
+    } catch (_) {
+      return proxy;
+    }
+
+    return proxy;
   }
 
   Future<String?> _generateJsonViaProxy(String prompt) async {
@@ -407,7 +473,9 @@ Skills: ${jsonEncode(skills)}
     final cloud = _cloudFunctionEndpoint(path: path);
     if (cloud.isNotEmpty) endpoints.add(cloud);
 
-    endpoints.add(localFallback);
+    if (!_localProxyFallbackDisabled) {
+      endpoints.add(localFallback);
+    }
 
     return endpoints
         .map((item) => item.trim())
@@ -425,9 +493,7 @@ Skills: ${jsonEncode(skills)}
   }
 
   String _cloudFunctionEndpoint({required String path}) {
-    final disableCloud =
-        _disableCloudFallbackFromEnv.toLowerCase().trim() == 'true';
-    if (disableCloud) return '';
+    if (_cloudFallbackDisabled) return '';
 
     final explicitBase = _cloudFunctionsBaseUrlFromEnv.trim();
     if (explicitBase.isNotEmpty) {
@@ -549,6 +615,15 @@ Skills: ${jsonEncode(skills)}
   bool _hasSkillClusters(Map<String, dynamic>? payload) {
     final clusters = payload?['clusters'];
     return clusters is List && clusters.isNotEmpty;
+  }
+
+  bool _hasProjectValidation(Map<String, dynamic>? payload) {
+    if (payload == null) return false;
+    final error = payload['error']?.toString().trim() ?? '';
+    if (error.isNotEmpty) return false;
+    final decision = payload['decision']?.toString().trim() ?? '';
+    final scores = payload['scores'];
+    return decision.isNotEmpty || (scores is Map && scores.isNotEmpty);
   }
 
   String _stripCodeFences(String input) {

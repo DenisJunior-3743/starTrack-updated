@@ -220,6 +220,7 @@ class FeedCubit extends Cubit<FeedState> {
   static const _maxPrefetchPages = 6;
   static const _videoPrefetchBatchSize = 6;
   static const _fastStartVideoSampleSize = 18;
+  static const _directPostSyncTimeout = Duration(seconds: 8);
   DateTime? _lastVideoPrefetchAt;
   String? _lastFeedUserId;
   final Set<String> _videoPrefetchedSources = <String>{};
@@ -897,6 +898,8 @@ class FeedCubit extends Cubit<FeedState> {
     // ── Activity signals ──────────────────────────────────────────────────────
     final recentlyViewedCategories =
         await _activityLogDao.getRecentCategorySignals(currentUserId);
+    final recentlyViewedFaculties =
+        await _activityLogDao.getRecentFacultySignals(currentUserId);
     final recentSearchTerms =
         await _activityLogDao.getRecentSearchTerms(currentUserId);
     final postRatingSignals =
@@ -910,6 +913,8 @@ class FeedCubit extends Cubit<FeedState> {
     log.writeln(
         '  Viewed cats: ${recentlyViewedCategories.isEmpty ? 'none yet' : recentlyViewedCategories.take(4).join(', ')}');
     log.writeln(
+        '  Faculty int: ${recentlyViewedFaculties.isEmpty ? 'none yet' : recentlyViewedFaculties.take(4).join(', ')}');
+    log.writeln(
         '  Searches   : ${recentSearchTerms.isEmpty ? 'none yet' : recentSearchTerms.take(4).join(', ')}');
     log.writeln(
         '  Ratings    : lecturer=${postRatingSignals.lecturerRatings.length}, student=${postRatingSignals.studentRatings.length}');
@@ -921,6 +926,7 @@ class FeedCubit extends Cubit<FeedState> {
       user: user,
       candidates: posts,
       recentlyViewedCategories: recentlyViewedCategories,
+      recentlyViewedFaculties: recentlyViewedFaculties,
       recentSearchTerms: recentSearchTerms,
     );
     final eligibleVideoIds = videoQueue
@@ -970,6 +976,7 @@ class FeedCubit extends Cubit<FeedState> {
         candidates: candidatePool,
         skillPatterns: skillPatterns,
         recentlyViewedCategories: recentlyViewedCategories,
+        recentlyViewedFaculties: recentlyViewedFaculties,
         recentSearchTerms: recentSearchTerms,
         lecturerRatingsByPost: postRatingSignals.lecturerRatings,
         studentRatingsByPost: postRatingSignals.studentRatings,
@@ -991,6 +998,7 @@ class FeedCubit extends Cubit<FeedState> {
         candidates: candidatePool,
         skillPatterns: skillPatterns,
         recentlyViewedCategories: recentlyViewedCategories,
+        recentlyViewedFaculties: recentlyViewedFaculties,
         recentSearchTerms: recentSearchTerms,
         lecturerRatingsByPost: postRatingSignals.lecturerRatings,
         studentRatingsByPost: postRatingSignals.studentRatings,
@@ -1111,61 +1119,54 @@ class FeedCubit extends Cubit<FeedState> {
       return posts;
     }
 
-    final videoIndexes = <int>[];
-    final videos = <PostModel>[];
-    for (var i = 0; i < posts.length; i++) {
-      final post = posts[i];
-      if (_isVideoPost(post)) {
-        videoIndexes.add(i);
-        videos.add(post);
-      }
-    }
+    final otherFacultyVideos = posts.where((post) {
+      final postFaculty = post.faculty?.trim().toLowerCase();
+      return _isVideoPost(post) &&
+          postFaculty != null &&
+          postFaculty.isNotEmpty &&
+          postFaculty != normalizedHomeFaculty;
+    }).toList(growable: false);
 
-    if (videos.length < 4) return posts;
-
-    final sameFacultyVideos = <PostModel>[];
-    final otherFacultyVideos = <PostModel>[];
-    for (final video in videos) {
-      final postFaculty = video.faculty?.trim().toLowerCase();
-      if (postFaculty?.isNotEmpty == true &&
-          postFaculty != normalizedHomeFaculty) {
-        otherFacultyVideos.add(video);
-      } else {
-        sameFacultyVideos.add(video);
-      }
-    }
-
-    if (otherFacultyVideos.isEmpty || sameFacultyVideos.length < 3) {
+    if (otherFacultyVideos.isEmpty || posts.length < 4) {
       return posts;
     }
 
-    otherFacultyVideos.shuffle(Random());
-    final reorderedVideos = <PostModel>[];
-    var sameCounter = 0;
+    final exploreQueue = List<PostModel>.from(otherFacultyVideos)
+      ..shuffle(Random());
+    final exploreIds = exploreQueue.map((post) => post.id).toSet();
+    final baseQueue = posts
+        .where((post) => !exploreIds.contains(post.id))
+        .toList(growable: false);
+    if (baseQueue.length < 3) {
+      return posts;
+    }
 
-    while (sameFacultyVideos.isNotEmpty || otherFacultyVideos.isNotEmpty) {
-      if (sameCounter >= 3 && otherFacultyVideos.isNotEmpty) {
-        reorderedVideos.add(otherFacultyVideos.removeAt(0));
-        sameCounter = 0;
-        continue;
+    final rebuilt = <PostModel>[];
+    final emitted = <String>{};
+    var contentSinceExplore = 0;
+
+    for (final post in baseQueue) {
+      if (emitted.add(post.id)) {
+        rebuilt.add(post);
+        contentSinceExplore++;
       }
 
-      if (sameFacultyVideos.isNotEmpty) {
-        reorderedVideos.add(sameFacultyVideos.removeAt(0));
-        sameCounter++;
-      } else if (otherFacultyVideos.isNotEmpty) {
-        reorderedVideos.add(otherFacultyVideos.removeAt(0));
-        sameCounter = 0;
+      if (contentSinceExplore >= 3 && exploreQueue.isNotEmpty) {
+        final explorePost = exploreQueue.removeAt(0);
+        if (emitted.add(explorePost.id)) {
+          rebuilt.add(explorePost);
+        }
+        contentSinceExplore = 0;
       }
     }
 
-    final rebuilt = List<PostModel>.from(posts);
-    for (var i = 0;
-        i < videoIndexes.length && i < reorderedVideos.length;
-        i++) {
-      rebuilt[videoIndexes[i]] = reorderedVideos[i];
+    for (final post in exploreQueue) {
+      if (emitted.add(post.id)) {
+        rebuilt.add(post);
+      }
     }
-    return rebuilt;
+
+    return rebuilt.length == posts.length ? rebuilt : posts;
   }
 
   bool _isVideoPost(PostModel post) {
@@ -1459,6 +1460,18 @@ class FeedCubit extends Cubit<FeedState> {
 
       await _postDao.incrementViewCount(postId);
       _markRecommendationInteracted(userId: currentUserId, postId: postId);
+      await _activityLogDao.logAction(
+        userId: currentUserId,
+        action: 'view_post',
+        entityType: DatabaseSchema.tablePosts,
+        entityId: original.id,
+        metadata: {
+          'post_title': original.title,
+          'author_id': original.authorId,
+          'post_type': original.type,
+          'faculty': original.faculty,
+        },
+      );
       _traceAction(
         'view',
         'local_persisted',
@@ -1749,25 +1762,146 @@ class FeedCubit extends Cubit<FeedState> {
 
   // ── Apply filters ──────────────────────────────────────────────────────────
 
+  Future<void> unfollowAuthor(String postId) async {
+    final current = state;
+    if (current is! FeedLoaded) return;
+    final currentUserId = _activeUserId;
+    if (currentUserId == null || currentUserId.isEmpty) return;
+
+    final index = current.posts.indexWhere((p) => p.id == postId);
+    if (index == -1) return;
+
+    final original = current.posts[index];
+    if (original.authorId.isEmpty || original.authorId == currentUserId) {
+      return;
+    }
+
+    _traceAction(
+      'unfollow',
+      'ui_tap',
+      userId: currentUserId,
+      details: {
+        'postId': postId,
+        'authorId': original.authorId,
+        'followingOnly': current.filter.followingOnly,
+      },
+    );
+
+    final updatedPosts = current.filter.followingOnly
+        ? current.posts
+            .where((post) => post.authorId != original.authorId)
+            .toList(growable: false)
+        : current.posts
+            .map((post) => post.authorId == original.authorId
+                ? post.copyWith(isFollowingAuthor: false)
+                : post)
+            .toList(growable: false);
+
+    _emitIfOpen(current.copyWith(posts: updatedPosts));
+
+    try {
+      await _postDao.deleteFollowRelationship(
+        followerId: currentUserId,
+        followeeId: original.authorId,
+      );
+      await _postDao.updateAuthorFollowState(
+        authorId: original.authorId,
+        isFollowingAuthor: false,
+      );
+
+      try {
+        await _activityLogDao.logAction(
+          userId: currentUserId,
+          action: 'unfollow_user',
+          entityType: 'users',
+          entityId: original.authorId,
+          metadata: {
+            'author_name': original.authorName,
+            'post_title': original.title,
+          },
+        );
+      } catch (_) {}
+
+      await _syncQueue.enqueue(
+        operation: 'delete',
+        entity: 'follows',
+        entityId: '${currentUserId}_${original.authorId}',
+        payload: {
+          'follower_id': currentUserId,
+          'followed_id': original.authorId,
+          'following_id': original.authorId,
+          'unfollowed_at': DateTime.now().toIso8601String(),
+        },
+      );
+
+      unawaited(_syncService?.processPendingSync());
+      _traceAction(
+        'unfollow',
+        'remote_queued',
+        userId: currentUserId,
+        details: {
+          'postId': postId,
+          'authorId': original.authorId,
+        },
+      );
+    } catch (e) {
+      _traceAction(
+        'unfollow',
+        'failed',
+        userId: currentUserId,
+        details: {
+          'postId': postId,
+          'authorId': original.authorId,
+          'error': e.toString(),
+        },
+      );
+      _emitIfOpen(current);
+    }
+  }
+
   Future<void> applyFilter(FeedFilter filter) async {
     final userId = _activeUserId;
+    final previous = state is FeedLoaded ? state as FeedLoaded : null;
+    if (previous != null && previous.filter != filter) {
+      var previewPosts = previous.posts;
+      if (filter.followingOnly) {
+        previewPosts = previewPosts
+            .where((post) => post.isFollowingAuthor)
+            .toList(growable: false);
+      } else if (filter.faculty != null && filter.faculty!.trim().isNotEmpty) {
+        final faculty = filter.faculty!.trim().toLowerCase();
+        previewPosts = previewPosts.where((post) {
+          final primary = post.faculty?.trim().toLowerCase();
+          return primary == faculty ||
+              post.faculties
+                  .map((item) => item.trim().toLowerCase())
+                  .contains(faculty);
+        }).toList(growable: false);
+      }
+
+      _emitIfOpen(previous.copyWith(
+        posts: previewPosts,
+        hasMore: true,
+        isLoadingMore: false,
+        filter: filter,
+      ));
+    }
+
     if (userId != null && userId.isNotEmpty) {
-      final previous = state is FeedLoaded
-          ? (state as FeedLoaded).filter
-          : const FeedFilter();
-      await _activityLogDao.logAction(
+      final previousFilter = previous?.filter ?? const FeedFilter();
+      unawaited(_activityLogDao.logAction(
         userId: userId,
         action: 'feed_filter_applied',
         entityType: DatabaseSchema.tablePosts,
         entityId: filter.searchedUserId,
         metadata: {
           'from': {
-            'faculty': previous.faculty,
-            'type': previous.type,
-            'groupsOnly': previous.groupsOnly,
-            'savedOnly': previous.savedOnly,
-            'followingOnly': previous.followingOnly,
-            'searchedUserId': previous.searchedUserId,
+            'faculty': previousFilter.faculty,
+            'type': previousFilter.type,
+            'groupsOnly': previousFilter.groupsOnly,
+            'savedOnly': previousFilter.savedOnly,
+            'followingOnly': previousFilter.followingOnly,
+            'searchedUserId': previousFilter.searchedUserId,
           },
           'to': {
             'faculty': filter.faculty,
@@ -1779,7 +1913,9 @@ class FeedCubit extends Cubit<FeedState> {
             'searchedUserName': filter.searchedUserName,
           },
         },
-      );
+      ).catchError(
+        (e) => debugPrint('[FeedCubit] filter activity log failed: $e'),
+      ));
     }
     await loadFeed(filter: filter);
   }
@@ -2050,6 +2186,20 @@ class FeedCubit extends Cubit<FeedState> {
     return post.mediaUrls.any(isLocalMediaPath);
   }
 
+  Future<bool> _tryDirectPostSync(PostModel post,
+      {required String context}) async {
+    final firestore = _firestore;
+    if (firestore == null || _hasPendingLocalMedia(post)) return false;
+
+    try {
+      await firestore.setPost(post).timeout(_directPostSyncTimeout);
+      return true;
+    } catch (error) {
+      debugPrint('[FeedCubit] direct $context sync failed: $error');
+      return false;
+    }
+  }
+
   Future<PublishPostResult> publishPost(PostModel post) async {
     try {
       await _postDao.insertPost(post);
@@ -2065,6 +2215,20 @@ class FeedCubit extends Cubit<FeedState> {
         _emitIfOpen(current.copyWith(posts: [post, ...current.posts]));
       } else {
         await loadFeed();
+      }
+
+      final syncedThisPost = await _tryDirectPostSync(
+        post,
+        context: 'publish_post',
+      );
+      if (syncedThisPost) {
+        unawaited(_syncService?.processPendingSync());
+        final typeLabel = post.type == 'opportunity' ? 'Opportunity' : 'Post';
+        return PublishPostResult(
+          savedLocally: true,
+          syncedRemotely: true,
+          message: '$typeLabel published successfully.',
+        );
       }
 
       final syncResult = await _syncService?.processPendingSync();

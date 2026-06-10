@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -11,15 +12,19 @@ import '../../../core/constants/app_colors.dart';
 import '../../../core/config/openai_config.dart';
 import '../../../firebase_options.dart';
 import '../../../core/constants/app_dimensions.dart';
+import '../../../data/models/lecturer_student_rating_model.dart';
 import '../../../data/models/post_model.dart';
+import '../../../data/models/skill_pattern_model.dart';
 import '../../../data/models/user_model.dart';
 import '../../../data/remote/firestore_service.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../../data/remote/openai_service.dart';
 import '../../../data/remote/recommender_service.dart';
+import '../../../data/remote/skill_pattern_service.dart';
 import 'web_recommendation_benchmark.dart';
 import '../../admin/screens/recommendation_web_lab_screen.dart';
 import '../../admin/widgets/js_visualization_panel.dart';
+import '../../admin/widgets/js_skill_graph_panel.dart';
 
 const _webOpenAiApiKeyFromEnv = String.fromEnvironment(
   'OPENAI_API_KEY',
@@ -72,10 +77,8 @@ class _ApprovalAiReview {
       );
     }
 
-    final rawDecision = (payload['decision'] ?? 'needs_human')
-        .toString()
-        .trim()
-        .toLowerCase();
+    final rawDecision =
+        (payload['decision'] ?? 'needs_human').toString().trim().toLowerCase();
     final decision = switch (rawDecision) {
       'approve' || 'approved' => 'approve',
       'reject' || 'rejected' => 'reject',
@@ -213,8 +216,7 @@ class _WebAdminGate extends StatefulWidget {
 }
 
 class _WebAdminGateState extends State<_WebAdminGate> {
-  final _emailController =
-      TextEditingController(text: 'admin@must.ac.ug');
+  final _emailController = TextEditingController(text: 'admin@must.ac.ug');
   final _passwordController = TextEditingController();
   bool _loading = false;
   bool _obscure = true;
@@ -243,8 +245,7 @@ class _WebAdminGateState extends State<_WebAdminGate> {
     try {
       // Ensure Firebase is ready before auth call.
       if (Firebase.apps.isEmpty) {
-        await Firebase.initializeApp(
-            options: DefaultFirebaseOptions.web);
+        await Firebase.initializeApp(options: DefaultFirebaseOptions.web);
       }
 
       final credential = await FirebaseAuth.instance
@@ -254,8 +255,7 @@ class _WebAdminGateState extends State<_WebAdminGate> {
       final token = await credential.user?.getIdTokenResult();
       final role = token?.claims?['role'] as String? ?? '';
 
-      final isAdmin =
-          role == 'admin' || role == 'super_admin';
+      final isAdmin = role == 'admin' || role == 'super_admin';
 
       // If custom claims not set, fall back to checking Firestore profile.
       if (!isAdmin) {
@@ -490,8 +490,8 @@ class _WebAdminGateState extends State<_WebAdminGate> {
                           keyboardType: TextInputType.emailAddress,
                           decoration: InputDecoration(
                             labelText: 'Admin email',
-                            labelStyle: GoogleFonts.plusJakartaSans(
-                                fontSize: 13),
+                            labelStyle:
+                                GoogleFonts.plusJakartaSans(fontSize: 13),
                             border: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(12),
                             ),
@@ -500,8 +500,8 @@ class _WebAdminGateState extends State<_WebAdminGate> {
                               borderSide: const BorderSide(
                                   color: Color(0xFF0D1B8F), width: 2),
                             ),
-                            prefixIcon: const Icon(Icons.alternate_email,
-                                size: 18),
+                            prefixIcon:
+                                const Icon(Icons.alternate_email, size: 18),
                             contentPadding: const EdgeInsets.symmetric(
                                 horizontal: 14, vertical: 14),
                           ),
@@ -513,8 +513,8 @@ class _WebAdminGateState extends State<_WebAdminGate> {
                           obscureText: _obscure,
                           decoration: InputDecoration(
                             labelText: 'Password',
-                            labelStyle: GoogleFonts.plusJakartaSans(
-                                fontSize: 13),
+                            labelStyle:
+                                GoogleFonts.plusJakartaSans(fontSize: 13),
                             border: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(12),
                             ),
@@ -523,8 +523,8 @@ class _WebAdminGateState extends State<_WebAdminGate> {
                               borderSide: const BorderSide(
                                   color: Color(0xFF0D1B8F), width: 2),
                             ),
-                            prefixIcon: const Icon(Icons.lock_outline,
-                                size: 18),
+                            prefixIcon:
+                                const Icon(Icons.lock_outline, size: 18),
                             suffixIcon: IconButton(
                               icon: Icon(
                                 _obscure
@@ -547,8 +547,7 @@ class _WebAdminGateState extends State<_WebAdminGate> {
                             decoration: BoxDecoration(
                               color: Colors.red.shade50,
                               borderRadius: BorderRadius.circular(10),
-                              border: Border.all(
-                                  color: Colors.red.shade200),
+                              border: Border.all(color: Colors.red.shade200),
                             ),
                             child: Row(
                               children: [
@@ -573,8 +572,7 @@ class _WebAdminGateState extends State<_WebAdminGate> {
                           onPressed: _loading ? null : _signIn,
                           style: FilledButton.styleFrom(
                             backgroundColor: const Color(0xFF0D1B8F),
-                            padding:
-                                const EdgeInsets.symmetric(vertical: 16),
+                            padding: const EdgeInsets.symmetric(vertical: 16),
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(12),
                             ),
@@ -620,9 +618,12 @@ class _WebRecommendationDashboard extends StatefulWidget {
 class _WebRecommendationDashboardState
     extends State<_WebRecommendationDashboard> {
   static const String _allFaculties = 'All Faculties';
+  static const int _studentLoadLimit = 5000;
+  static const int _projectSignalLimit = 800;
 
   late final RecommenderService _recommender;
   late final OpenAiService _openAi;
+  late final SkillPatternService _skillPatternService;
   FirestoreService? _firestore;
 
   List<UserModel> _users = const <UserModel>[];
@@ -633,6 +634,7 @@ class _WebRecommendationDashboardState
   StreamSubscription<List<UserModel>>? _usersSubscription;
   StreamSubscription<List<PostModel>>? _postsSubscription;
   StreamSubscription<List<PostModel>>? _approvalPostsSubscription;
+  StreamSubscription<List<Map<String, dynamic>>>? _activityLogsSubscription;
   bool _loadingRemote = true;
   String? _remoteError;
   int _recomputeToken = 0;
@@ -657,12 +659,22 @@ class _WebRecommendationDashboardState
   HybridRerankDiagnostics? _feedHybridDiagnostics;
   HybridRerankDiagnostics? _personalHybridDiagnostics;
   List<RecommendedUser> _collaboratorResults = const <RecommendedUser>[];
+  List<_WebOpportunityCollaboratorGroup> _opportunityCollaboratorGroups =
+      const <_WebOpportunityCollaboratorGroup>[];
+  List<_WebOpportunityFit> _opportunityFitResults =
+      const <_WebOpportunityFit>[];
   List<_GeneralStudentScore> _generalResults = const <_GeneralStudentScore>[];
   List<Map<String, dynamic>> _remoteRecommendationLogs =
       const <Map<String, dynamic>>[];
+  List<Map<String, dynamic>> _remoteActivityLogs =
+      const <Map<String, dynamic>>[];
   Map<String, int> _followerCountsIndex = const <String, int>{};
+  Map<String, String> _userNameById = const <String, String>{};
+  Map<String, double> _lecturerRatingByStudent = const <String, double>{};
   Map<String, List<String>> _projectCommentSnippetsByPost =
       const <String, List<String>>{};
+  Map<String, double> _generalCommentSentimentByStudent =
+      const <String, double>{};
   String _projectCommentSignature = '';
   List<String> _remoteFaculties = const <String>[];
   final bool _useFirestoreRecs = false;
@@ -672,6 +684,7 @@ class _WebRecommendationDashboardState
   void initState() {
     super.initState();
     _openAi = OpenAiService(apiKey: _webOpenAiApiKeyFromEnv);
+    _skillPatternService = SkillPatternService(openAiService: _openAi);
     _recommender = RecommenderService(
       openAiService: _openAi,
     );
@@ -683,6 +696,7 @@ class _WebRecommendationDashboardState
     _usersSubscription?.cancel();
     _postsSubscription?.cancel();
     _approvalPostsSubscription?.cancel();
+    _activityLogsSubscription?.cancel();
     super.dispose();
   }
 
@@ -695,6 +709,19 @@ class _WebRecommendationDashboardState
     }
     return null;
   }
+
+  bool get _activeSectionNeedsSelectedStudent => switch (_activeSection) {
+        _DashboardSection.studentLab =>
+          _studentLabCategory != _WebRecommendationCategory.general,
+        _DashboardSection.feedResults ||
+        _DashboardSection.personalResults =>
+          true,
+        _DashboardSection.localMath ||
+        _DashboardSection.aiStage ||
+        _DashboardSection.benchmark =>
+          _category != _WebRecommendationCategory.general,
+        _ => false,
+      };
 
   _KMeansTrace get _currentKMeansTrace {
     return _kMeansTrace ??
@@ -710,7 +737,8 @@ class _WebRecommendationDashboardState
 
   int _effectivePostCountForUser(UserModel user) {
     final profileCount = user.profile?.totalPosts ?? 0;
-    final inferredCount = _posts.where((post) => post.authorId == user.id).length;
+    final inferredCount =
+        _posts.where((post) => post.authorId == user.id).length;
     return math.max(profileCount, inferredCount);
   }
 
@@ -737,9 +765,8 @@ class _WebRecommendationDashboardState
           (row['user_id'] ?? row['userId'] ?? '').toString().trim();
       final rowAlgorithm =
           (row['algorithm'] ?? row['algo'] ?? '').toString().trim();
-      final rowItemType = (row['item_type'] ?? row['itemType'] ?? 'post')
-          .toString()
-          .trim();
+      final rowItemType =
+          (row['item_type'] ?? row['itemType'] ?? 'post').toString().trim();
       return rowUserId == userId &&
           rowAlgorithm == algorithm &&
           rowItemType == 'post';
@@ -771,15 +798,21 @@ class _WebRecommendationDashboardState
   }
 
   int _openAiCountFor(List<RecommendedPost> rows) {
-    return rows.where((row) => row.scoreBreakdown['openai_score'] != null).length;
+    return rows
+        .where((row) => row.scoreBreakdown['openai_score'] != null)
+        .length;
   }
 
   int _realOpenAiCountFor(List<RecommendedPost> rows) {
-    return rows.where((row) => row.scoreBreakdown['ai_source_openai'] == 1.0).length;
+    return rows
+        .where((row) => row.scoreBreakdown['ai_source_openai'] == 1.0)
+        .length;
   }
 
   int _proxyAiCountFor(List<RecommendedPost> rows) {
-    return rows.where((row) => row.scoreBreakdown['ai_source_proxy'] == 1.0).length;
+    return rows
+        .where((row) => row.scoreBreakdown['ai_source_proxy'] == 1.0)
+        .length;
   }
 
   HybridRerankDiagnostics? get _activeHybridDiagnostics {
@@ -829,7 +862,7 @@ class _WebRecommendationDashboardState
       students: _users,
       faculty: null,
       clusterAssignments: _currentKMeansTrace.finalAssignments,
-      commentSentimentByStudent: const <String, double>{},
+      commentSentimentByStudent: _generalCommentSentimentByStudent,
     );
   }
 
@@ -841,8 +874,7 @@ class _WebRecommendationDashboardState
       counts[key] = (counts[key] ?? 0) + 1;
     }
     if (counts.isEmpty) return _allFaculties;
-    return (counts.entries.toList()
-          ..sort((a, b) => b.value.compareTo(a.value)))
+    return (counts.entries.toList()..sort((a, b) => b.value.compareTo(a.value)))
         .first
         .key;
   }
@@ -977,7 +1009,8 @@ class _WebRecommendationDashboardState
                         },
                         decoration: InputDecoration(
                           hintText: 'Search student...',
-                          prefixIcon: const Icon(Icons.search_rounded, size: 18),
+                          prefixIcon:
+                              const Icon(Icons.search_rounded, size: 18),
                           isDense: true,
                           border: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(10),
@@ -988,8 +1021,8 @@ class _WebRecommendationDashboardState
                       Expanded(
                         child: ListView.separated(
                           itemCount: filtered.length,
-                          separatorBuilder: (_, __) =>
-                              const Divider(height: 1, color: AppColors.borderLight),
+                          separatorBuilder: (_, __) => const Divider(
+                              height: 1, color: AppColors.borderLight),
                           itemBuilder: (context, index) {
                             final user = filtered[index];
                             final active = user.id == _selectedUserId;
@@ -1297,7 +1330,10 @@ class _WebRecommendationDashboardState
                 ? _generalResults.take(6).map((item) => item.score).toList(
                       growable: false,
                     )
-                : local.take(6).map((item) => item.score).toList(growable: false),
+                : local
+                    .take(6)
+                    .map((item) => item.score)
+                    .toList(growable: false),
             color: category == _WebRecommendationCategory.general
                 ? AppColors.mustGoldDark
                 : AppColors.primary,
@@ -1385,8 +1421,10 @@ class _WebRecommendationDashboardState
     const p = AppColors.textPrimaryLight;
     const s = AppColors.textSecondaryLight;
     final user = _selectedUser;
+    final needsSelectedStudent =
+        _studentLabCategory != _WebRecommendationCategory.general;
 
-    if (user == null) {
+    if (needsSelectedStudent && user == null) {
       return Center(
         child: Text(
           'Select a student to open recommendation analytics lab.',
@@ -1403,48 +1441,92 @@ class _WebRecommendationDashboardState
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            children: [
-              _UserAvatar(user: user, radius: 20),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      _displayName(user),
-                      style: GoogleFonts.plusJakartaSans(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w800,
-                        color: p,
+          if (needsSelectedStudent && user != null)
+            Row(
+              children: [
+                _UserAvatar(user: user, radius: 20),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _displayName(user),
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                          color: p,
+                        ),
                       ),
-                    ),
-                    Text(
-                      'Recommendation signals + step-by-step analytics',
-                      style: GoogleFonts.plusJakartaSans(
-                        fontSize: 12,
-                        color: s,
+                      Text(
+                        'Recommendation signals + step-by-step analytics',
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 12,
+                          color: s,
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-              FilledButton.icon(
-                onPressed: () => _openPrintableAnalytics(
-                  context,
-                  user,
-                  _studentLabCategory,
+                FilledButton.icon(
+                  onPressed: () => _openPrintableAnalytics(
+                    context,
+                    user,
+                    _studentLabCategory,
+                  ),
+                  icon: const Icon(Icons.print_outlined, size: 16),
+                  label: const Text('Print Analytics'),
                 ),
-                icon: const Icon(Icons.print_outlined, size: 16),
-                label: const Text('Print Analytics'),
-              ),
-            ],
-          ),
+              ],
+            )
+          else
+            Row(
+              children: [
+                Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: AppColors.primaryTint10,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: const Icon(
+                    Icons.groups_2_outlined,
+                    color: AppColors.primary,
+                    size: 22,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'General student ranking',
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                          color: p,
+                        ),
+                      ),
+                      Text(
+                        'Cohort-wide scores without selecting an individual student',
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 12,
+                          color: s,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           const SizedBox(height: 14),
           _studentLabTabs(),
           const SizedBox(height: 14),
-          _studentSignalPanel(user, _studentLabCategory),
-          const SizedBox(height: 12),
+          if (needsSelectedStudent && user != null) ...[
+            _studentSignalPanel(user, _studentLabCategory),
+            const SizedBox(height: 12),
+          ],
           _algorithmStepPanel(_studentLabCategory),
           const SizedBox(height: 12),
           _studentOutputPanel(_studentLabCategory, p, s),
@@ -1459,48 +1541,113 @@ class _WebRecommendationDashboardState
       _firestore ??= FirestoreService();
       final firestore = _firestore!;
 
-      final users = await firestore.getAllUsersFromRemote(limit: 600);
-      final posts = await firestore.getRecentPosts(limit: 300);
-      final approvalPosts = await firestore.getRecentPosts(
-        limit: 300,
-        includePendingForAdmin: true,
+      final users = await _webSafeLoad<List<UserModel>>(
+        'users',
+        () => firestore.getAllUsersFromRemote(limit: _studentLoadLimit),
+        const <UserModel>[],
       );
-      final logs = await firestore.getRecentRecommendationLogs(limit: 400);
-      final faculties = await firestore.getActiveFacultyNames(limit: 200);
-      final followerIndex = await firestore.getFollowerCountIndex(limit: 5000);
+      final posts = await _webSafeLoad<List<PostModel>>(
+        'approved posts',
+        () => firestore.getRecentPosts(limit: 800),
+        const <PostModel>[],
+      );
+      final approvalPosts = await _webSafeLoad<List<PostModel>>(
+        'pending approval posts',
+        () => firestore.getRecentPosts(
+          limit: 300,
+          includePendingForAdmin: true,
+        ),
+        posts,
+      );
+      final logs = await _webSafeLoad<List<Map<String, dynamic>>>(
+        'recommendation logs',
+        () => firestore.getRecentRecommendationLogs(limit: 400),
+        const <Map<String, dynamic>>[],
+      );
+      final activityLogs = await _webSafeLoad<List<Map<String, dynamic>>>(
+        'activity logs',
+        () => firestore.getRecentActivityLogs(limit: 800),
+        const <Map<String, dynamic>>[],
+      );
+      final faculties = await _webSafeLoad<List<String>>(
+        'faculties',
+        () => firestore.getActiveFacultyNames(limit: 200),
+        const <String>[],
+      );
+      final followerIndex = await _webSafeLoad<Map<String, int>>(
+        'follower index',
+        () => firestore.getFollowerCountIndex(limit: 5000),
+        const <String, int>{},
+      );
+      final lecturerRatings =
+          await _webSafeLoad<List<LecturerStudentRatingModel>>(
+        'lecturer student ratings',
+        () => firestore.getLecturerStudentRatings(limit: 5000),
+        const <LecturerStudentRatingModel>[],
+      );
 
       _applyRemoteSnapshot(
         users: users,
         posts: posts,
         recommendationLogs: logs,
+        activityLogs: activityLogs,
         faculties: faculties,
         followerCounts: followerIndex,
+        lecturerRatingByStudent:
+            _averageLecturerRatingsByStudent(lecturerRatings),
         allowSetState: true,
       );
       _applyApprovalSnapshot(approvalPosts, allowSetState: true);
 
       _usersSubscription?.cancel();
-      _usersSubscription =
-          firestore.watchAllUsers(limit: 600).listen((remoteUsers) {
+      _usersSubscription = firestore
+          .watchAllUsers(limit: _studentLoadLimit)
+          .listen((remoteUsers) {
         _applyRemoteSnapshot(
           users: remoteUsers,
           posts: _posts,
           recommendationLogs: _remoteRecommendationLogs,
+          activityLogs: _remoteActivityLogs,
           followerCounts: _followerCountsIndex,
+          lecturerRatingByStudent: _lecturerRatingByStudent,
         );
+      }, onError: (Object error) {
+        debugPrint('[WebRecommendation] users stream unavailable: $error');
       });
 
       _postsSubscription?.cancel();
-      _postsSubscription = firestore.watchRecentPosts(limit: 300).listen(
+      _postsSubscription = firestore.watchRecentPosts(limit: 800).listen(
         (remotePosts) {
           _applyRemoteSnapshot(
             users: _users,
             posts: remotePosts,
             recommendationLogs: _remoteRecommendationLogs,
+            activityLogs: _remoteActivityLogs,
             followerCounts: _followerCountsIndex,
+            lecturerRatingByStudent: _lecturerRatingByStudent,
           );
         },
+        onError: (Object error) {
+          debugPrint('[WebRecommendation] posts stream unavailable: $error');
+        },
       );
+
+      _activityLogsSubscription?.cancel();
+      _activityLogsSubscription =
+          firestore.watchRecentActivityLogs(limit: 800).listen((rows) {
+        _applyRemoteSnapshot(
+          users: _users,
+          posts: _posts,
+          recommendationLogs: _remoteRecommendationLogs,
+          activityLogs: rows,
+          followerCounts: _followerCountsIndex,
+          lecturerRatingByStudent: _lecturerRatingByStudent,
+        );
+      }, onError: (Object error) {
+        debugPrint(
+          '[WebRecommendation] activity log stream unavailable: $error',
+        );
+      });
 
       _approvalPostsSubscription?.cancel();
       _approvalPostsSubscription = firestore
@@ -1508,6 +1655,11 @@ class _WebRecommendationDashboardState
           .listen(
         (remotePosts) {
           _applyApprovalSnapshot(remotePosts);
+        },
+        onError: (Object error) {
+          debugPrint(
+            '[WebRecommendation] approval stream unavailable: $error',
+          );
         },
       );
     } catch (error) {
@@ -1525,35 +1677,62 @@ class _WebRecommendationDashboardState
     await Firebase.initializeApp(options: DefaultFirebaseOptions.web);
   }
 
+  Future<T> _webSafeLoad<T>(
+    String label,
+    Future<T> Function() loader,
+    T fallback,
+  ) async {
+    try {
+      return await loader();
+    } catch (error) {
+      debugPrint('[WebRecommendation] $label unavailable: $error');
+      return fallback;
+    }
+  }
+
   void _applyRemoteSnapshot({
     required List<UserModel> users,
     required List<PostModel> posts,
     List<Map<String, dynamic>>? recommendationLogs,
+    List<Map<String, dynamic>>? activityLogs,
     List<String>? faculties,
     Map<String, int>? followerCounts,
+    Map<String, double>? lecturerRatingByStudent,
     bool allowSetState = false,
   }) {
     // Recommendation dashboard is student-centric; exclude lecturers/admins.
+    _userNameById = {
+      for (final user in users)
+        if (user.id.trim().isNotEmpty) user.id: _displayName(user),
+    };
     final cleanUsers = users
-      .where((user) => user.profile != null && user.isStudent && user.isActive)
+        .where(
+          (user) => user.isStudent && user.isActive && user.profile != null,
+        )
         .toList();
     final selectedId = _selectedUserId;
     final resolvedSelectedId = cleanUsers.isEmpty
         ? null
         : (selectedId != null && cleanUsers.any((u) => u.id == selectedId)
-        ? selectedId
-        : cleanUsers.first.id);
+            ? selectedId
+            : cleanUsers.first.id);
 
     _users = cleanUsers;
     _posts = posts;
     if (recommendationLogs != null) {
       _remoteRecommendationLogs = recommendationLogs;
     }
+    if (activityLogs != null) {
+      _remoteActivityLogs = activityLogs;
+    }
     if (faculties != null) {
       _remoteFaculties = faculties;
     }
     if (followerCounts != null) {
       _followerCountsIndex = followerCounts;
+    }
+    if (lecturerRatingByStudent != null) {
+      _lecturerRatingByStudent = lecturerRatingByStudent;
     }
 
     if (_selectedFaculty != _allFaculties) {
@@ -1579,6 +1758,10 @@ class _WebRecommendationDashboardState
       _feedHybridDiagnostics = null;
       _personalHybridDiagnostics = null;
       _collaboratorResults = const <RecommendedUser>[];
+      _opportunityCollaboratorGroups =
+          const <_WebOpportunityCollaboratorGroup>[];
+      _opportunityFitResults = const <_WebOpportunityFit>[];
+      _generalCommentSentimentByStudent = const <String, double>{};
       _generalResults = const <_GeneralStudentScore>[];
       _benchmark = null;
       if (mounted && allowSetState) setState(() {});
@@ -1586,6 +1769,25 @@ class _WebRecommendationDashboardState
     }
 
     unawaited(_recompute(allowSetState: true));
+  }
+
+  Map<String, double> _averageLecturerRatingsByStudent(
+    List<LecturerStudentRatingModel> ratings,
+  ) {
+    final sums = <String, double>{};
+    final counts = <String, int>{};
+    for (final rating in ratings) {
+      final studentId = rating.studentId.trim();
+      if (studentId.isEmpty) continue;
+      sums[studentId] = (sums[studentId] ?? 0) + rating.stars;
+      counts[studentId] = (counts[studentId] ?? 0) + 1;
+    }
+    return {
+      for (final entry in sums.entries)
+        entry.key: ((entry.value / (counts[entry.key] ?? 1)) / 5.0)
+            .clamp(0.0, 1.0)
+            .toDouble(),
+    };
   }
 
   void _applyApprovalSnapshot(
@@ -1646,9 +1848,7 @@ class _WebRecommendationDashboardState
     final firestore = _firestore;
     if (firestore == null) return;
 
-    final projectPosts = posts
-        .where((post) => post.type == 'project')
-        .toList(growable: false);
+    final projectPosts = _projectSignalPosts(posts);
     final postIds = projectPosts
         .map((post) => post.id.trim())
         .where((id) => id.isNotEmpty)
@@ -1683,7 +1883,7 @@ class _WebRecommendationDashboardState
     required List<UserModel> students,
     required String? faculty,
   }) async {
-    final projectPosts = _posts.where((post) => post.type == 'project').toList(growable: false);
+    final projectPosts = _projectSignalPosts(_posts);
     if (projectPosts.isEmpty) return const <String, double>{};
     return _recommender.scoreProjectCommentSentimentByStudent(
       students: students,
@@ -1749,7 +1949,7 @@ class _WebRecommendationDashboardState
         .map((item) => item.post)
         .toList(growable: false);
     final feedCandidates =
-      eligibleFeedVideos.isEmpty ? feedSourceCandidates : eligibleFeedVideos;
+        eligibleFeedVideos.isEmpty ? feedSourceCandidates : eligibleFeedVideos;
 
     final feedLocal = _recommender.rankLocally(
       user: currentUser,
@@ -1766,7 +1966,14 @@ class _WebRecommendationDashboardState
       allowProxyFallback: true,
       scope: 'feed',
     );
-    final feedAi = feedHybrid.posts;
+    final feedLocalServed = _shapeFeedVideoServingOrder(
+      ranked: feedLocal,
+      currentUser: currentUser,
+    );
+    final feedAi = _shapeFeedVideoServingOrder(
+      ranked: feedHybrid.posts,
+      currentUser: currentUser,
+    );
 
     final personalLocal = _recommender.rankLocally(
       user: currentUser,
@@ -1803,16 +2010,90 @@ class _WebRecommendationDashboardState
     );
     final personalAi = personalHybrid.posts;
 
-    final collaborators = _recommender.rankCollaborators(
-      currentUser: currentUser,
-      candidates: _users,
-      recentSearchTerms:
-          currentUser.profile?.skills.toSet() ?? const <String>{},
-    );
+    final studentCandidates = _users
+        .where((user) =>
+            user.id != currentUser!.id &&
+            user.isStudent &&
+            user.isActive &&
+            user.profile != null)
+        .toList(growable: false);
+    final isLecturerMode = currentUser.isLecturer;
+    final opportunitySource = _posts.where((post) {
+      if (post.type.trim().toLowerCase() != 'opportunity') return false;
+      if (post.opportunityDeadline != null &&
+          post.opportunityDeadline!.isBefore(DateTime.now())) {
+        return false;
+      }
+      return isLecturerMode
+          ? post.authorId == currentUser!.id
+          : post.authorId != currentUser!.id;
+    }).toList(growable: false);
+    final opportunityCollaboratorGroups = opportunitySource
+        .map((opportunity) {
+          final matches = _recommender
+              .rankStudentsForOpportunity(
+                opportunity: opportunity,
+                candidates: studentCandidates,
+              )
+              .where((item) => item.score > 0)
+              .take(5)
+              .toList(growable: false);
+          return _WebOpportunityCollaboratorGroup(
+            opportunity: opportunity,
+            matches: matches,
+          );
+        })
+        .where((group) => group.matches.isNotEmpty)
+        .toList(growable: false)
+      ..sort((a, b) {
+        final topScoreCompare =
+            b.matches.first.score.compareTo(a.matches.first.score);
+        if (topScoreCompare != 0) return topScoreCompare;
+        return b.opportunity.createdAt.compareTo(a.opportunity.createdAt);
+      });
+    final opportunityFitResults = currentUser.isStudent
+        ? _rankOpportunityFitsForUser(
+            opportunities: opportunitySource,
+            currentUser: currentUser,
+          )
+        : const <_WebOpportunityFit>[];
+    final opportunityUserIds = opportunityCollaboratorGroups
+        .expand((group) => group.matches.map((item) => item.user.id))
+        .toSet();
+    SkillPatternResult? collaboratorSkillPatterns;
+    if (!isLecturerMode) {
+      try {
+        final skillInputs = <String>{
+          ...?currentUser.profile?.skills,
+          for (final student in studentCandidates) ...?student.profile?.skills,
+        };
+        collaboratorSkillPatterns = await _skillPatternService.buildFromSkills(
+          skills: skillInputs,
+          mode: 'web_general_collaborator_matching',
+          maxClusters: 8,
+          remoteTimeout: const Duration(seconds: 3),
+        );
+      } catch (error) {
+        debugPrint('[WebRecommendation] collaborator skill AI skipped: $error');
+      }
+    }
+    final collaborators = isLecturerMode
+        ? const <RecommendedUser>[]
+        : _recommender
+            .rankCollaborators(
+              currentUser: currentUser,
+              candidates: studentCandidates,
+              excludedUserIds: {currentUser.id},
+              recentSearchTerms:
+                  currentUser.profile?.skills.toSet() ?? const <String>{},
+              skillPatterns: collaboratorSkillPatterns,
+            )
+            .where((item) => !opportunityUserIds.contains(item.user.id))
+            .toList(growable: false);
 
     final commentSentimentByStudent = await _aiCommentSentimentByStudent(
       students: _users,
-      faculty: _selectedFaculty == _allFaculties ? null : _selectedFaculty,
+      faculty: null,
     );
 
     final general = _buildGeneralRecommendation(
@@ -1826,13 +2107,22 @@ class _WebRecommendationDashboardState
       localResults: personalLocal,
       hybridResults: personalAi,
       remoteLogs: _remoteRecommendationLogs,
+      opportunityCollaboratorGroups: opportunityCollaboratorGroups
+          .map(
+            (group) => OpportunityMatchBenchmarkGroup(
+              opportunityId: group.opportunity.id,
+              opportunityTitle: group.opportunity.title,
+              matches: group.matches,
+            ),
+          )
+          .toList(growable: false),
       topN: 10,
     );
 
     if (recomputeToken != _recomputeToken) return;
 
     void applyRecomputeResults() {
-      _feedLocalResults = feedLocal;
+      _feedLocalResults = feedLocalServed;
       _feedAiResults = _stableAiRows(
         nextRows: feedAi,
         previousRows: _feedAiResults,
@@ -1848,6 +2138,9 @@ class _WebRecommendationDashboardState
       _feedHybridDiagnostics = feedHybrid.diagnostics;
       _personalHybridDiagnostics = personalHybrid.diagnostics;
       _collaboratorResults = collaborators;
+      _opportunityCollaboratorGroups = opportunityCollaboratorGroups;
+      _opportunityFitResults = opportunityFitResults;
+      _generalCommentSentimentByStudent = commentSentimentByStudent;
       _generalResults = general;
       _benchmark = benchmark;
     }
@@ -1859,12 +2152,333 @@ class _WebRecommendationDashboardState
     }
   }
 
+  List<RecommendedPost> _shapeFeedVideoServingOrder({
+    required List<RecommendedPost> ranked,
+    required UserModel currentUser,
+  }) {
+    if (ranked.isEmpty) return ranked;
+
+    final videoRanked =
+        ranked.where((item) => _isVideoCandidate(item.post)).toList();
+    if (videoRanked.isEmpty) return ranked;
+
+    final adverts = _rankWebAdvertsForViewer(
+      videoRanked.where((item) => item.post.type == 'advert').toList(),
+      viewerFaculty: currentUser.profile?.faculty,
+    );
+    final content = videoRanked
+        .where((item) => item.post.type != 'advert')
+        .toList(growable: false);
+
+    final fairnessAdjusted = _injectCrossFacultyVideoExploration(
+      ranked: content,
+      homeFaculty: currentUser.profile?.faculty,
+    );
+
+    return _injectWebVideoAds(
+      content: fairnessAdjusted,
+      adverts: adverts,
+      every: 6,
+    );
+  }
+
+  List<RecommendedPost> _rankWebAdvertsForViewer(
+    List<RecommendedPost> adverts, {
+    required String? viewerFaculty,
+  }) {
+    if (adverts.isEmpty) return const <RecommendedPost>[];
+
+    final normalizedViewer = viewerFaculty?.trim().toLowerCase();
+    final sorted = [...adverts]
+      ..sort((a, b) => b.post.createdAt.compareTo(a.post.createdAt));
+
+    if (normalizedViewer == null || normalizedViewer.isEmpty) {
+      return sorted;
+    }
+
+    final matched = <RecommendedPost>[];
+    final global = <RecommendedPost>[];
+    final others = <RecommendedPost>[];
+    for (final advert in sorted) {
+      final faculties =
+          advert.post.faculties.map((faculty) => faculty.toLowerCase()).toSet();
+      if (faculties.contains(normalizedViewer)) {
+        matched.add(advert);
+      } else if (faculties.contains('all faculties') ||
+          faculties.contains('all')) {
+        global.add(advert);
+      } else {
+        others.add(advert);
+      }
+    }
+
+    return [...matched, ...global, ...others];
+  }
+
+  List<RecommendedPost> _injectWebVideoAds({
+    required List<RecommendedPost> content,
+    required List<RecommendedPost> adverts,
+    required int every,
+  }) {
+    if (content.isEmpty) return adverts;
+    if (adverts.isEmpty || every <= 0) return content;
+
+    final injected = <RecommendedPost>[];
+    var adIndex = 0;
+    for (var i = 0; i < content.length; i++) {
+      injected.add(content[i]);
+      if ((i + 1) % every == 0) {
+        injected.add(adverts[adIndex % adverts.length]);
+        adIndex++;
+      }
+    }
+    return injected;
+  }
+
+  List<RecommendedPost> _injectCrossFacultyVideoExploration({
+    required List<RecommendedPost> ranked,
+    required String? homeFaculty,
+  }) {
+    final normalizedHomeFaculty = homeFaculty?.trim().toLowerCase();
+    if (normalizedHomeFaculty == null || normalizedHomeFaculty.isEmpty) {
+      return ranked;
+    }
+
+    final otherFacultyVideos = ranked.where((item) {
+      final postFaculty = item.post.faculty?.trim().toLowerCase();
+      return _isVideoCandidate(item.post) &&
+          postFaculty != null &&
+          postFaculty.isNotEmpty &&
+          postFaculty != normalizedHomeFaculty;
+    }).toList(growable: false);
+
+    if (otherFacultyVideos.isEmpty || ranked.length < 4) {
+      return ranked;
+    }
+
+    final exploreQueue = List<RecommendedPost>.from(otherFacultyVideos);
+    exploreQueue.shuffle(math.Random(DateTime.now().day + ranked.length));
+    final exploreIds = exploreQueue.map((item) => item.post.id).toSet();
+    final baseQueue = ranked
+        .where((item) => !exploreIds.contains(item.post.id))
+        .toList(growable: false);
+    if (baseQueue.length < 3) return ranked;
+
+    final rebuilt = <RecommendedPost>[];
+    final emitted = <String>{};
+    var contentSinceExplore = 0;
+
+    for (final item in baseQueue) {
+      if (emitted.add(item.post.id)) {
+        rebuilt.add(item);
+        contentSinceExplore++;
+      }
+
+      if (contentSinceExplore >= 3 && exploreQueue.isNotEmpty) {
+        final exploreItem = exploreQueue.removeAt(0);
+        if (emitted.add(exploreItem.post.id)) {
+          rebuilt.add(exploreItem);
+        }
+        contentSinceExplore = 0;
+      }
+    }
+
+    for (final item in exploreQueue) {
+      if (emitted.add(item.post.id)) {
+        rebuilt.add(item);
+      }
+    }
+
+    return rebuilt.length == ranked.length ? rebuilt : ranked;
+  }
+
+  List<_WebOpportunityFit> _rankOpportunityFitsForUser({
+    required List<PostModel> opportunities,
+    required UserModel currentUser,
+  }) {
+    final ranked = opportunities
+        .where((opportunity) => opportunity.authorId != currentUser.id)
+        .map((opportunity) {
+          final matches = _recommender.rankStudentsForOpportunity(
+            opportunity: opportunity,
+            candidates: [currentUser],
+          );
+          if (matches.isEmpty) return null;
+          final match = matches.first;
+          final qualification = (match.scoreBreakdown['opportunity_fit'] ?? 0.0)
+              .clamp(0.0, 1.0)
+              .toDouble();
+          final overall = match.score.clamp(0.0, 1.0).toDouble();
+          if (qualification < 0.25 && overall < 0.36) return null;
+          return _WebOpportunityFit(
+            opportunity: opportunity,
+            recommendation: match,
+            qualification: qualification,
+            requirements: _requirementsForOpportunity(opportunity),
+          );
+        })
+        .whereType<_WebOpportunityFit>()
+        .toList(growable: false);
+
+    ranked.sort((a, b) {
+      final qualificationCompare = b.qualification.compareTo(a.qualification);
+      if (qualificationCompare != 0) return qualificationCompare;
+      final scoreCompare =
+          b.recommendation.score.compareTo(a.recommendation.score);
+      if (scoreCompare != 0) return scoreCompare;
+      return b.opportunity.createdAt.compareTo(a.opportunity.createdAt);
+    });
+    return ranked;
+  }
+
+  List<String> _requirementsForOpportunity(PostModel opportunity) {
+    final values = <String>{
+      ...opportunity.skillsUsed,
+      ...opportunity.tags,
+      if ((opportunity.areaOfExpertise ?? '').trim().isNotEmpty)
+        ...opportunity.areaOfExpertise!.split(RegExp(r'[,;|]')),
+    };
+    return values
+        .map(_webReadableSkill)
+        .where((item) => item.isNotEmpty)
+        .take(8)
+        .toList(growable: false);
+  }
+
+  _CollaboratorSkillGraph _buildCollaboratorSkillGraph({
+    required UserModel currentUser,
+    required List<RecommendedUser> collaborators,
+  }) {
+    final nodesById = <String, SkillGraphNode>{};
+    final edgeKeys = <String>{};
+    final edges = <SkillGraphEdge>[];
+    final currentId = 'user:${currentUser.id}';
+    final currentSkills = currentUser.profile?.skills
+            .map(_webNormalizeGraphToken)
+            .where((skill) => skill.isNotEmpty)
+            .toSet() ??
+        const <String>{};
+
+    nodesById[currentId] = SkillGraphNode(
+      id: currentId,
+      label: _displayName(currentUser),
+      type: 'current',
+      weight: 1,
+    );
+
+    void addSkillNode(String skill, {double weight = 0.45}) {
+      final normalized = _webNormalizeGraphToken(skill);
+      if (normalized.isEmpty) return;
+      final id = 'skill:$normalized';
+      nodesById[id] = SkillGraphNode(
+        id: id,
+        label: _webReadableSkill(normalized),
+        type: 'skill',
+        weight: math.max(nodesById[id]?.weight ?? 0, weight).toDouble(),
+      );
+    }
+
+    void addEdge({
+      required String from,
+      required String to,
+      required String kind,
+      required double weight,
+    }) {
+      if (from == to) return;
+      final key = '$from>$to>$kind';
+      if (!edgeKeys.add(key)) return;
+      edges.add(SkillGraphEdge(
+        from: from,
+        to: to,
+        kind: kind,
+        weight: weight.clamp(0.0, 1.0).toDouble(),
+      ));
+    }
+
+    for (final skill in currentSkills.take(6)) {
+      addSkillNode(skill, weight: 0.58);
+      addEdge(
+        from: currentId,
+        to: 'skill:$skill',
+        kind: 'skill',
+        weight: 0.82,
+      );
+    }
+
+    for (final item in collaborators) {
+      final user = item.user;
+      final userId = 'user:${user.id}';
+      final graphAffinity =
+          item.scoreBreakdown['graph_transitive_affinity'] ?? 0.0;
+      final clusterAffinity = item.scoreBreakdown['cluster_affinity'] ?? 0.0;
+      final contentSimilarity =
+          item.scoreBreakdown['content_similarity'] ?? 0.0;
+      final userSkills = user.profile?.skills
+              .map(_webNormalizeGraphToken)
+              .where((skill) => skill.isNotEmpty)
+              .toSet() ??
+          const <String>{};
+
+      nodesById[userId] = SkillGraphNode(
+        id: userId,
+        label: _displayName(user),
+        type: 'collaborator',
+        weight: item.score,
+      );
+
+      if (contentSimilarity > 0 || clusterAffinity > 0) {
+        addEdge(
+          from: currentId,
+          to: userId,
+          kind: 'direct',
+          weight: math.max(contentSimilarity, clusterAffinity * 0.75),
+        );
+      }
+      if (graphAffinity > 0) {
+        addEdge(
+          from: currentId,
+          to: userId,
+          kind: 'transitive',
+          weight: graphAffinity,
+        );
+      }
+
+      final shared = currentSkills.intersection(userSkills).take(4).toList();
+      final showcased =
+          shared.isNotEmpty ? shared : userSkills.take(4).toList();
+      for (final skill in showcased) {
+        addSkillNode(skill, weight: shared.contains(skill) ? 0.72 : 0.42);
+        addEdge(
+          from: userId,
+          to: 'skill:$skill',
+          kind: shared.contains(skill) ? 'skill' : 'related_skill',
+          weight: shared.contains(skill) ? 0.78 : 0.42,
+        );
+      }
+    }
+
+    return _CollaboratorSkillGraph(
+      nodes: nodesById.values.toList(growable: false),
+      edges: edges,
+      transitiveCount: edges.where((edge) => edge.kind == 'transitive').length,
+      maxGraphAffinity: collaborators.fold<double>(
+        0,
+        (best, item) => math.max(
+          best,
+          item.scoreBreakdown['graph_transitive_affinity'] ?? 0.0,
+        ),
+      ),
+    );
+  }
+
   List<RecommendedPost> _stableAiRows({
     required List<RecommendedPost> nextRows,
     required List<RecommendedPost> previousRows,
     required HybridRerankDiagnostics diagnostics,
   }) {
-    if (nextRows.isEmpty) return previousRows.isNotEmpty ? previousRows : nextRows;
+    if (nextRows.isEmpty) {
+      return previousRows.isNotEmpty ? previousRows : nextRows;
+    }
     final nextHasAi = _openAiCountFor(nextRows) > 0;
     final previousHasAi = _openAiCountFor(previousRows) > 0;
     if (!nextHasAi &&
@@ -1941,9 +2555,7 @@ class _WebRecommendationDashboardState
       return student.profile?.faculty == faculty;
     }).toList(growable: false);
 
-    final projectSignals = _posts
-        .where((post) => post.type == 'project' && !post.isArchived)
-        .toList(growable: false);
+    final projectSignals = _projectSignalPosts(_posts);
 
     final ranked = filtered.map((student) {
       final rankScore = _recommender.computeGlobalStudentRankScore(
@@ -1951,6 +2563,7 @@ class _WebRecommendationDashboardState
         projects: projectSignals,
         followerCount: _followerCountsIndex[student.id] ?? 0,
         aiCommentSentiment: commentSentimentByStudent[student.id],
+        lecturerStudentRating: _lecturerRatingByStudent[student.id],
       );
 
       return _GeneralStudentScore(
@@ -1960,9 +2573,28 @@ class _WebRecommendationDashboardState
         scoreBreakdown: rankScore.breakdown,
       );
     }).toList(growable: false)
-      ..sort((a, b) => b.score.compareTo(a.score));
+      ..sort((a, b) {
+        final pointsCompare = _scoreToPoints(b.score, b.user.updatedAt)
+            .compareTo(_scoreToPoints(a.score, a.user.updatedAt));
+        if (pointsCompare != 0) return pointsCompare;
+
+        final scoreCompare = b.score.compareTo(a.score);
+        if (scoreCompare != 0) return scoreCompare;
+
+        return b.user.updatedAt.compareTo(a.user.updatedAt);
+      });
 
     return ranked;
+  }
+
+  List<PostModel> _projectSignalPosts(List<PostModel> posts) {
+    final filtered = posts
+        .where((post) => post.type == 'project' && !post.isArchived)
+        .toList(growable: false)
+      ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    return filtered.length > _projectSignalLimit
+        ? filtered.take(_projectSignalLimit).toList(growable: false)
+        : filtered;
   }
 
   _KMeansTrace _buildKMeansTrace(List<UserModel> students) {
@@ -1976,7 +2608,7 @@ class _WebRecommendationDashboardState
                   .toDouble(),
               activityDensity:
                   (((_effectivePostCountForUser(user) / 12.0) * 0.55) +
-                      ((_effectiveCollabCountForUser(user) / 8.0) * 0.45))
+                          ((_effectiveCollabCountForUser(user) / 8.0) * 0.45))
                       .clamp(0.0, 1.0)
                       .toDouble(),
               completeness: _profileCompleteness(user),
@@ -2066,6 +2698,24 @@ class _WebRecommendationDashboardState
     return (completed / 4.0).clamp(0.0, 1.0).toDouble();
   }
 
+  double _clusterScore(_FeatureVector v) =>
+      v.skillsDensity * 0.45 + v.activityDensity * 0.35 + v.completeness * 0.20;
+
+  String _clusterName(int clusterId, List<_FeatureVector> centroids) {
+    if (centroids.isEmpty || clusterId >= centroids.length) {
+      return 'Group ${clusterId + 1}';
+    }
+    final ranked = centroids.asMap().entries.toList()
+      ..sort(
+          (a, b) => _clusterScore(b.value).compareTo(_clusterScore(a.value)));
+    final rank = ranked.indexWhere((e) => e.key == clusterId);
+    return switch (rank) {
+      0 => 'Star Performers',
+      1 => 'Skill Builders',
+      _ => 'Emerging Talents',
+    };
+  }
+
   void _applyFirestoreRecs(Map<String, dynamic> recs, UserModel user) {
     final feed =
         (recs['feed'] as List?)?.cast<Map<String, dynamic>>().toList() ?? [];
@@ -2077,10 +2727,15 @@ class _WebRecommendationDashboardState
             .toList() ??
         [];
 
-    final postsById = <String, PostModel>{for (final post in _posts) post.id: post};
-    final usersById = <String, UserModel>{for (final candidate in _users) candidate.id: candidate};
+    final postsById = <String, PostModel>{
+      for (final post in _posts) post.id: post
+    };
+    final usersById = <String, UserModel>{
+      for (final candidate in _users) candidate.id: candidate
+    };
 
-    List<RecommendedPost> mapPostRecommendations(List<Map<String, dynamic>> rows) {
+    List<RecommendedPost> mapPostRecommendations(
+        List<Map<String, dynamic>> rows) {
       final mapped = <RecommendedPost>[];
       for (final row in rows) {
         final postId = row['postId'] as String?;
@@ -2091,7 +2746,8 @@ class _WebRecommendationDashboardState
           RecommendedPost(
             post: post,
             score: (row['score'] as num?)?.toDouble() ?? 0.0,
-            reasons: (row['reasons'] as List?)?.cast<String>() ?? const <String>[],
+            reasons:
+                (row['reasons'] as List?)?.cast<String>() ?? const <String>[],
           ),
         );
       }
@@ -2108,9 +2764,10 @@ class _WebRecommendationDashboardState
         RecommendedUser(
           user: collabUser,
           score: (row['score'] as num?)?.toDouble() ?? 0.0,
-          reasons: (row['reasons'] as List?)?.cast<String>() ?? const <String>[],
-          matchedSkills:
-              (row['matchedSkills'] as List?)?.cast<String>() ?? const <String>[],
+          reasons:
+              (row['reasons'] as List?)?.cast<String>() ?? const <String>[],
+          matchedSkills: (row['matchedSkills'] as List?)?.cast<String>() ??
+              const <String>[],
         ),
       );
     }
@@ -2121,6 +2778,8 @@ class _WebRecommendationDashboardState
     _feedHybridDiagnostics = null;
     _personalHybridDiagnostics = null;
     _collaboratorResults = mappedCollaborators;
+    _opportunityCollaboratorGroups = const <_WebOpportunityCollaboratorGroup>[];
+    _opportunityFitResults = const <_WebOpportunityFit>[];
 
     _feedLocalResults = _feedAiResults;
     _personalLocalResults = _personalAiResults;
@@ -2248,8 +2907,7 @@ class _WebRecommendationDashboardState
           // ── Nav items ──────────────────────────────────────────────────
           Expanded(
             child: ListView(
-              padding:
-                  const EdgeInsets.symmetric(vertical: 10, horizontal: 10),
+              padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 10),
               children: [
                 _sidebarNavItem(
                   icon: Icons.dashboard_outlined,
@@ -2428,8 +3086,7 @@ class _WebRecommendationDashboardState
                   style: GoogleFonts.plusJakartaSans(
                     color: isActive ? Colors.white : textColor,
                     fontSize: 13,
-                    fontWeight:
-                        isActive ? FontWeight.w700 : FontWeight.w500,
+                    fontWeight: isActive ? FontWeight.w700 : FontWeight.w500,
                   ),
                 ),
               ],
@@ -2522,8 +3179,7 @@ class _WebRecommendationDashboardState
                   style: GoogleFonts.plusJakartaSans(
                     color: isActive ? Colors.white : textColor,
                     fontSize: 12,
-                    fontWeight:
-                        isActive ? FontWeight.w700 : FontWeight.w400,
+                    fontWeight: isActive ? FontWeight.w700 : FontWeight.w400,
                   ),
                 ),
               ],
@@ -2584,13 +3240,15 @@ class _WebRecommendationDashboardState
   // ── Top bar ───────────────────────────────────────────────────────────────
 
   Widget _buildTopBar() {
-    final aiCoveragePercent = (_aiCoverageFor(_topBarCoverageRows) * 100)
-        .toStringAsFixed(0);
+    final showStudentScopedContext = _activeSectionNeedsSelectedStudent;
+    final aiCoveragePercent =
+        (_aiCoverageFor(_topBarCoverageRows) * 100).toStringAsFixed(0);
     final aiSourceLabel = _openAi.aiSourceLabelForPath('openAiRerank');
     final topBarDiagnostics = _topBarAiDiagnostics;
-    final showAiFallbackChip = topBarDiagnostics != null &&
-      topBarDiagnostics.openAiAttempted &&
-      !topBarDiagnostics.openAiSucceeded;
+    final showAiFallbackChip = showStudentScopedContext &&
+        topBarDiagnostics != null &&
+        topBarDiagnostics.openAiAttempted &&
+        !topBarDiagnostics.openAiSucceeded;
     const sectionNames = {
       _DashboardSection.overview: 'Dashboard Overview',
       _DashboardSection.studentLab: 'Student Recommendation Lab',
@@ -2656,8 +3314,7 @@ class _WebRecommendationDashboardState
           const Spacer(),
           if (_remoteError != null)
             Container(
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
               decoration: BoxDecoration(
                 color: Colors.red.shade50,
                 borderRadius: BorderRadius.circular(6),
@@ -2687,8 +3344,8 @@ class _WebRecommendationDashboardState
               decoration: BoxDecoration(
                 color: AppColors.mustGold.withValues(alpha: 0.16),
                 borderRadius: BorderRadius.circular(6),
-                border:
-                    Border.all(color: AppColors.mustGold.withValues(alpha: 0.34)),
+                border: Border.all(
+                    color: AppColors.mustGold.withValues(alpha: 0.34)),
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
@@ -2715,58 +3372,58 @@ class _WebRecommendationDashboardState
               ),
             ),
           ],
-          const SizedBox(width: 8),
-          Container(
-            padding:
-                const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-            decoration: BoxDecoration(
-              color: const Color(0xFF7C3AED).withValues(alpha: 0.1),
-              borderRadius: BorderRadius.circular(6),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(Icons.auto_awesome,
-                    color: Color(0xFF7C3AED), size: 14),
-                const SizedBox(width: 4),
-                Text(
-                  'AI $aiCoveragePercent%',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 11,
-                    color: const Color(0xFF7C3AED),
-                    fontWeight: FontWeight.w600,
+          if (showStudentScopedContext) ...[
+            const SizedBox(width: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: const Color(0xFF7C3AED).withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.auto_awesome,
+                      color: Color(0xFF7C3AED), size: 14),
+                  const SizedBox(width: 4),
+                  Text(
+                    'AI $aiCoveragePercent%',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 11,
+                      color: const Color(0xFF7C3AED),
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
-          const SizedBox(width: 8),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-            decoration: BoxDecoration(
-              color: AppColors.primary.withValues(alpha: 0.10),
-              borderRadius: BorderRadius.circular(6),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(Icons.hub_outlined,
-                    color: AppColors.primary, size: 14),
-                const SizedBox(width: 4),
-                Text(
-                  'Source: $aiSourceLabel',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 11,
-                    color: AppColors.primary,
-                    fontWeight: FontWeight.w700,
+            const SizedBox(width: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: AppColors.primary.withValues(alpha: 0.10),
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.hub_outlined,
+                      color: AppColors.primary, size: 14),
+                  const SizedBox(width: 4),
+                  Text(
+                    'Source: $aiSourceLabel',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 11,
+                      color: AppColors.primary,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
-          const SizedBox(width: 8),
-          // Selected student chip in top bar
-          if (_selectedUser != null) ...[
+          ],
+          if (showStudentScopedContext && _selectedUser != null) ...[
+            const SizedBox(width: 8),
             Material(
               color: Colors.transparent,
               child: InkWell(
@@ -2867,6 +3524,8 @@ class _WebRecommendationDashboardState
         children: [
           _buildStatsRow(),
           const SizedBox(height: 16),
+          _behaviorObservabilityPanel(p, s),
+          const SizedBox(height: 16),
           _heroCard(p),
           const SizedBox(height: 16),
           _overviewFacultySummaryPanel(p, s),
@@ -2896,8 +3555,7 @@ class _WebRecommendationDashboardState
             _panel(
               child: Text(
                 'No users found from Firestore. Ensure your users collection contains profile data.',
-                style: GoogleFonts.plusJakartaSans(
-                    fontSize: 12, color: s),
+                style: GoogleFonts.plusJakartaSans(fontSize: 12, color: s),
               ),
             ),
           ],
@@ -3387,9 +4045,8 @@ class _WebRecommendationDashboardState
               ..sort((a, b) => b.value.compareTo(a.value)))
             .first
             .key;
-    final short = topFaculty.length > 18
-        ? '${topFaculty.substring(0, 18)}…'
-        : topFaculty;
+    final short =
+        topFaculty.length > 18 ? '${topFaculty.substring(0, 18)}…' : topFaculty;
 
     return Row(
       children: [
@@ -3421,6 +4078,588 @@ class _WebRecommendationDashboardState
           color: const Color(0xFFE65100),
         ),
       ],
+    );
+  }
+
+  int _countActivityActions(
+    Set<String> actions, {
+    String? userId,
+  }) {
+    var total = 0;
+    for (final row in _remoteActivityLogs) {
+      final rowUserId = (row['user_id'] ?? row['userId'] ?? '').toString();
+      if (userId != null && userId.isNotEmpty && rowUserId != userId) {
+        continue;
+      }
+      final action = (row['action'] ?? '').toString().trim().toLowerCase();
+      if (actions.contains(action)) {
+        total += 1;
+      }
+    }
+    return total;
+  }
+
+  int _countSearchActions({String? userId}) {
+    var total = 0;
+    for (final row in _remoteActivityLogs) {
+      final rowUserId = (row['user_id'] ?? row['userId'] ?? '').toString();
+      if (userId != null && userId.isNotEmpty && rowUserId != userId) {
+        continue;
+      }
+      final action = (row['action'] ?? '').toString().trim().toLowerCase();
+      if (action.startsWith('search_')) {
+        total += 1;
+      }
+    }
+    return total;
+  }
+
+  String _rowUserId(Map<String, dynamic> row) {
+    return (row['user_id'] ?? row['userId'] ?? '').toString().trim();
+  }
+
+  String _rowAction(Map<String, dynamic> row) {
+    return (row['action'] ?? '').toString().trim().toLowerCase();
+  }
+
+  Map<String, dynamic> _asStringKeyMap(Object? value) {
+    if (value is Map<String, dynamic>) return value;
+    if (value is Map) {
+      return value.map((key, val) => MapEntry(key.toString(), val));
+    }
+    if (value is String && value.trim().isNotEmpty) {
+      try {
+        final decoded = jsonDecode(value);
+        if (decoded is Map<String, dynamic>) return decoded;
+        if (decoded is Map) {
+          return decoded.map((key, val) => MapEntry(key.toString(), val));
+        }
+      } catch (_) {}
+    }
+    return const <String, dynamic>{};
+  }
+
+  Map<String, dynamic> _rowMetadata(Map<String, dynamic> row) {
+    final direct = row['metadata'];
+    final directMap = _asStringKeyMap(direct);
+    if (directMap.isNotEmpty) return directMap;
+    return _asStringKeyMap(row['metadata_json']);
+  }
+
+  String _displayNameForUserId(String userId) {
+    if (userId.trim().isEmpty) return 'Unknown';
+    final indexedName = _userNameById[userId];
+    if (indexedName != null && indexedName.trim().isNotEmpty) {
+      return indexedName;
+    }
+    for (final user in _users) {
+      if (user.id == userId) {
+        return _displayName(user);
+      }
+    }
+    return userId;
+  }
+
+  String _postTitleForId(String postId) {
+    if (postId.trim().isEmpty) return 'Unknown post';
+    for (final post in _posts) {
+      if (post.id == postId) {
+        final title = post.title.trim();
+        return title.isEmpty ? 'Untitled post' : title;
+      }
+    }
+    return postId;
+  }
+
+  String _entityLabelForActivityRow(Map<String, dynamic> row) {
+    final entityType =
+        (row['entity_type'] ?? row['entityType'] ?? '').toString().trim();
+    final entityId =
+        (row['entity_id'] ?? row['entityId'] ?? '').toString().trim();
+    final metadata = _rowMetadata(row);
+
+    if (entityId.isEmpty) return 'target=Unknown';
+
+    if (entityType == 'posts' ||
+        entityType == 'post' ||
+        entityType == 'project' ||
+        entityType == 'opportunity') {
+      final metadataTitle =
+          (metadata['post_title'] ?? metadata['title'] ?? '').toString().trim();
+      final title =
+          metadataTitle.isNotEmpty ? metadataTitle : _postTitleForId(entityId);
+      return 'post=$title';
+    }
+
+    if (entityType == 'users' || entityType == 'user') {
+      return 'target=${_displayNameForUserId(entityId)}';
+    }
+
+    if (entityType == 'search_history') {
+      final query = (metadata['query'] ?? entityId).toString().trim();
+      return 'search=$query';
+    }
+
+    final action = _rowAction(row);
+    if (action == 'follow_user') {
+      return 'target=${_displayNameForUserId(entityId)}';
+    }
+
+    return '$entityType=$entityId';
+  }
+
+  String _activityRowSummary(Map<String, dynamic> row) {
+    final action = (row['action'] ?? 'unknown').toString();
+    final userId = _rowUserId(row);
+    final actor = _displayNameForUserId(userId);
+    final target = _entityLabelForActivityRow(row);
+    return '${_shortTimestamp(row['created_at'] ?? row['createdAt'])}  ·  $action  ·  user=$actor  ·  $target';
+  }
+
+  List<Map<String, dynamic>> _groupSignalsByUser({int limit = 12}) {
+    final grouped = <String, Map<String, dynamic>>{};
+    for (final row in _remoteActivityLogs) {
+      final userId = _rowUserId(row);
+      if (userId.isEmpty) continue;
+      final action = _rowAction(row);
+      final metadata = _rowMetadata(row);
+
+      final bucket = grouped.putIfAbsent(
+        userId,
+        () => <String, dynamic>{
+          'userId': userId,
+          'name': _displayNameForUserId(userId),
+          'total': 0,
+          'views': 0,
+          'likes': 0,
+          'comments': 0,
+          'follows': 0,
+          'saves': 0,
+          'dislikes': 0,
+          'rates': 0,
+          'searches': 0,
+          'collab': 0,
+          'reports': 0,
+          'lastAt': '',
+        },
+      );
+
+      bucket['total'] = (bucket['total'] as int) + 1;
+      final createdAt =
+          (row['created_at'] ?? row['createdAt'] ?? '').toString();
+      final prevLast = (bucket['lastAt'] as String?) ?? '';
+      if (createdAt.compareTo(prevLast) > 0) {
+        bucket['lastAt'] = createdAt;
+      }
+
+      if (action == 'view_post' || action == 'view_advert') {
+        bucket['views'] = (bucket['views'] as int) + 1;
+      } else if (action == 'like_post' || action == 'unlike_post') {
+        bucket['likes'] = (bucket['likes'] as int) + 1;
+      } else if (action == 'comment_post') {
+        bucket['comments'] = (bucket['comments'] as int) + 1;
+      } else if (action == 'follow_user') {
+        bucket['follows'] = (bucket['follows'] as int) + 1;
+      } else if (action == 'save_post' || action == 'unsave_post') {
+        bucket['saves'] = (bucket['saves'] as int) + 1;
+      } else if (action == 'dislike_post' || action == 'undislike_post') {
+        bucket['dislikes'] = (bucket['dislikes'] as int) + 1;
+      } else if (action == 'rate_post') {
+        bucket['rates'] = (bucket['rates'] as int) + 1;
+      } else if (action.startsWith('search_')) {
+        bucket['searches'] = (bucket['searches'] as int) + 1;
+      } else if (action == 'request_collaborate') {
+        bucket['collab'] = (bucket['collab'] as int) + 1;
+      } else if (action == 'report_post') {
+        bucket['reports'] = (bucket['reports'] as int) + 1;
+      }
+
+      // Count target-user filter as an explicit user-search signal.
+      if (action == 'feed_filter_applied') {
+        final toMap = _asStringKeyMap(metadata['to']);
+        final searchedUserId =
+            (toMap['searchedUserId'] ?? '').toString().trim();
+        if (searchedUserId.isNotEmpty) {
+          bucket['searches'] = (bucket['searches'] as int) + 1;
+        }
+      }
+    }
+
+    final rows = grouped.values.toList(growable: false)
+      ..sort((a, b) => (b['total'] as int).compareTo(a['total'] as int));
+    return rows.take(limit).toList(growable: false);
+  }
+
+  List<Map<String, String>> _whoSearchedWhoRows({int limit = 20}) {
+    final pairs = <Map<String, String>>[];
+    for (final row in _remoteActivityLogs) {
+      final action = _rowAction(row);
+      if (action != 'feed_filter_applied') continue;
+
+      final metadata = _rowMetadata(row);
+      final toMap = _asStringKeyMap(metadata['to']);
+      final targetUserId = (toMap['searchedUserId'] ?? '').toString().trim();
+      if (targetUserId.isEmpty) continue;
+
+      final actorUserId = _rowUserId(row);
+      final actorName = _displayNameForUserId(actorUserId);
+      final targetName = _displayNameForUserId(targetUserId);
+      final at = _shortTimestamp(row['created_at'] ?? row['createdAt']);
+
+      pairs.add({
+        'actorId': actorUserId,
+        'actorName': actorName,
+        'targetId': targetUserId,
+        'targetName': targetName,
+        'at': at,
+      });
+    }
+    return pairs.take(limit).toList(growable: false);
+  }
+
+  List<MapEntry<String, int>> _topActivityActions({int limit = 8}) {
+    final counts = <String, int>{};
+    for (final row in _remoteActivityLogs) {
+      final action = (row['action'] ?? '').toString().trim();
+      if (action.isEmpty) continue;
+      counts[action] = (counts[action] ?? 0) + 1;
+    }
+    final entries = counts.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    return entries.take(limit).toList(growable: false);
+  }
+
+  String _shortTimestamp(Object? raw) {
+    final text = raw?.toString() ?? '';
+    final parsed = DateTime.tryParse(text);
+    if (parsed == null) {
+      return text.isEmpty ? '-' : text;
+    }
+    final local = parsed.toLocal();
+    final iso = local.toIso8601String();
+    return iso.length >= 16 ? iso.substring(0, 16).replaceFirst('T', ' ') : iso;
+  }
+
+  String _csvEscape(Object? value) {
+    final text = (value ?? '').toString();
+    final escaped = text.replaceAll('"', '""');
+    return '"$escaped"';
+  }
+
+  String _buildBehaviorCsv({
+    required List<Map<String, dynamic>> groupedByUser,
+    required List<Map<String, String>> whoSearchedWho,
+  }) {
+    final lines = <String>[];
+    lines.add(
+        'section,row_type,user_id,user_name,views,likes,comments,follows,searches,rates,saves,dislikes,collab,reports,total,last_at,actor_id,actor_name,target_id,target_name,at');
+
+    for (final row in groupedByUser) {
+      lines.add([
+        _csvEscape('grouped_signals'),
+        _csvEscape('user_summary'),
+        _csvEscape(row['userId']),
+        _csvEscape(row['name']),
+        _csvEscape(row['views']),
+        _csvEscape(row['likes']),
+        _csvEscape(row['comments']),
+        _csvEscape(row['follows']),
+        _csvEscape(row['searches']),
+        _csvEscape(row['rates']),
+        _csvEscape(row['saves']),
+        _csvEscape(row['dislikes']),
+        _csvEscape(row['collab']),
+        _csvEscape(row['reports']),
+        _csvEscape(row['total']),
+        _csvEscape(row['lastAt']),
+        _csvEscape(''),
+        _csvEscape(''),
+        _csvEscape(''),
+        _csvEscape(''),
+        _csvEscape(''),
+      ].join(','));
+    }
+
+    for (final row in whoSearchedWho) {
+      lines.add([
+        _csvEscape('who_searched_who'),
+        _csvEscape('search_pair'),
+        _csvEscape(''),
+        _csvEscape(''),
+        _csvEscape(''),
+        _csvEscape(''),
+        _csvEscape(''),
+        _csvEscape(''),
+        _csvEscape(''),
+        _csvEscape(''),
+        _csvEscape(''),
+        _csvEscape(''),
+        _csvEscape(''),
+        _csvEscape(''),
+        _csvEscape(''),
+        _csvEscape(''),
+        _csvEscape(row['actorId']),
+        _csvEscape(row['actorName']),
+        _csvEscape(row['targetId']),
+        _csvEscape(row['targetName']),
+        _csvEscape(row['at']),
+      ].join(','));
+    }
+
+    return lines.join('\n');
+  }
+
+  Widget _behaviorObservabilityPanel(Color textPrimary, Color textSecondary) {
+    final selectedUserId = _selectedUserId;
+    final uniqueUsers = _remoteActivityLogs
+        .map((row) => (row['user_id'] ?? row['userId'] ?? '').toString().trim())
+        .where((id) => id.isNotEmpty)
+        .toSet()
+        .length;
+
+    final viewActions = _countActivityActions({'view_post', 'view_advert'});
+    final likeActions = _countActivityActions({'like_post', 'unlike_post'});
+    final commentActions = _countActivityActions({'comment_post'});
+    final followActions = _countActivityActions({'follow_user'});
+    final searchActions = _countSearchActions();
+
+    final selectedViewActions = selectedUserId == null
+        ? 0
+        : _countActivityActions({'view_post', 'view_advert'},
+            userId: selectedUserId);
+    final selectedLikeActions = selectedUserId == null
+        ? 0
+        : _countActivityActions({'like_post', 'unlike_post'},
+            userId: selectedUserId);
+    final selectedCommentActions = selectedUserId == null
+        ? 0
+        : _countActivityActions({'comment_post'}, userId: selectedUserId);
+    final selectedSearchActions = selectedUserId == null
+        ? 0
+        : _countSearchActions(userId: selectedUserId);
+
+    final topActions = _topActivityActions(limit: 8);
+    final recentRows = _remoteActivityLogs.take(8).toList(growable: false);
+    final groupedByUser = _groupSignalsByUser(limit: 12);
+    final whoSearchedWho = _whoSearchedWhoRows(limit: 20);
+
+    return _panel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Behavior telemetry (Firestore)',
+            style: GoogleFonts.plusJakartaSans(
+              fontWeight: FontWeight.w700,
+              fontSize: 14,
+              color: textPrimary,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: OutlinedButton.icon(
+              onPressed: () async {
+                final csv = _buildBehaviorCsv(
+                  groupedByUser: groupedByUser,
+                  whoSearchedWho: whoSearchedWho,
+                );
+                await Clipboard.setData(ClipboardData(text: csv));
+                if (!mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('Behavior CSV copied to clipboard'),
+                  ),
+                );
+              },
+              icon: const Icon(Icons.content_copy_rounded, size: 16),
+              label: Text(
+                'Copy CSV',
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Live engagement events captured from student devices and synced from activity_logs.',
+            style: GoogleFonts.plusJakartaSans(
+              fontSize: 12,
+              color: textSecondary,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              _InlineMetricChip(
+                label: 'total_logs',
+                value: '${_remoteActivityLogs.length}',
+              ),
+              _InlineMetricChip(label: 'active_users', value: '$uniqueUsers'),
+              _InlineMetricChip(label: 'views', value: '$viewActions'),
+              _InlineMetricChip(label: 'likes', value: '$likeActions'),
+              _InlineMetricChip(label: 'comments', value: '$commentActions'),
+              _InlineMetricChip(label: 'follows', value: '$followActions'),
+              _InlineMetricChip(label: 'searches', value: '$searchActions'),
+            ],
+          ),
+          if (selectedUserId != null && selectedUserId.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(
+              'Selected student activity snapshot',
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: textSecondary,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                _InlineMetricChip(
+                    label: 'user_views', value: '$selectedViewActions'),
+                _InlineMetricChip(
+                    label: 'user_likes', value: '$selectedLikeActions'),
+                _InlineMetricChip(
+                    label: 'user_comments', value: '$selectedCommentActions'),
+                _InlineMetricChip(
+                    label: 'user_searches', value: '$selectedSearchActions'),
+              ],
+            ),
+          ],
+          if (topActions.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            JsVisualizationPanel(
+              chartId: 'behavior-top-actions',
+              title: 'Top behavior actions (current remote window)',
+              labels:
+                  topActions.map((entry) => entry.key).toList(growable: false),
+              values: topActions
+                  .map((entry) => entry.value.toDouble())
+                  .toList(growable: false),
+              color: AppColors.mustGreen,
+              height: 220,
+            ),
+          ],
+          if (groupedByUser.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Text(
+              'Signals grouped by user',
+              style: GoogleFonts.plusJakartaSans(
+                fontWeight: FontWeight.w700,
+                fontSize: 12,
+                color: textPrimary,
+              ),
+            ),
+            const SizedBox(height: 6),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: DataTable(
+                headingTextStyle: GoogleFonts.plusJakartaSans(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w800,
+                  color: textPrimary,
+                ),
+                dataTextStyle: GoogleFonts.plusJakartaSans(
+                  fontSize: 11,
+                  color: textSecondary,
+                ),
+                columns: const [
+                  DataColumn(label: Text('Student')),
+                  DataColumn(label: Text('Views')),
+                  DataColumn(label: Text('Likes')),
+                  DataColumn(label: Text('Comments')),
+                  DataColumn(label: Text('Follows')),
+                  DataColumn(label: Text('Searches')),
+                  DataColumn(label: Text('Rates')),
+                  DataColumn(label: Text('Saves')),
+                  DataColumn(label: Text('Dislikes')),
+                  DataColumn(label: Text('Collab')),
+                  DataColumn(label: Text('Reports')),
+                  DataColumn(label: Text('Total')),
+                ],
+                rows: groupedByUser.map((row) {
+                  return DataRow(
+                    cells: [
+                      DataCell(Text((row['name'] ?? row['userId']).toString())),
+                      DataCell(Text('${row['views'] ?? 0}')),
+                      DataCell(Text('${row['likes'] ?? 0}')),
+                      DataCell(Text('${row['comments'] ?? 0}')),
+                      DataCell(Text('${row['follows'] ?? 0}')),
+                      DataCell(Text('${row['searches'] ?? 0}')),
+                      DataCell(Text('${row['rates'] ?? 0}')),
+                      DataCell(Text('${row['saves'] ?? 0}')),
+                      DataCell(Text('${row['dislikes'] ?? 0}')),
+                      DataCell(Text('${row['collab'] ?? 0}')),
+                      DataCell(Text('${row['reports'] ?? 0}')),
+                      DataCell(Text('${row['total'] ?? 0}')),
+                    ],
+                  );
+                }).toList(growable: false),
+              ),
+            ),
+          ],
+          if (whoSearchedWho.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Text(
+              'Who searched who (feed user filter)',
+              style: GoogleFonts.plusJakartaSans(
+                fontWeight: FontWeight.w700,
+                fontSize: 12,
+                color: textPrimary,
+              ),
+            ),
+            const SizedBox(height: 6),
+            ...whoSearchedWho.take(10).map((row) {
+              final actor = row['actorName'] ?? row['actorId'] ?? 'unknown';
+              final target = row['targetName'] ?? row['targetId'] ?? 'unknown';
+              final at = row['at'] ?? '-';
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Text(
+                  '$at  ·  $actor -> $target',
+                  style: GoogleFonts.jetBrainsMono(
+                    fontSize: 10,
+                    color: textSecondary,
+                  ),
+                ),
+              );
+            }),
+          ],
+          if (recentRows.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Text(
+              'Latest synced activity rows',
+              style: GoogleFonts.plusJakartaSans(
+                fontWeight: FontWeight.w700,
+                fontSize: 12,
+                color: textPrimary,
+              ),
+            ),
+            const SizedBox(height: 6),
+            ...recentRows.map((row) {
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Text(
+                  _activityRowSummary(row),
+                  style: GoogleFonts.jetBrainsMono(
+                    fontSize: 10,
+                    color: textSecondary,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              );
+            }),
+          ],
+        ],
+      ),
     );
   }
 
@@ -3494,8 +4733,8 @@ class _WebRecommendationDashboardState
       return Center(
         child: Text(
           'No students loaded yet.',
-          style: GoogleFonts.plusJakartaSans(
-              color: AppColors.textSecondaryLight),
+          style:
+              GoogleFonts.plusJakartaSans(color: AppColors.textSecondaryLight),
         ),
       );
     }
@@ -3550,8 +4789,8 @@ class _WebRecommendationDashboardState
                     ),
                   ),
                   Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 8, vertical: 3),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                     decoration: BoxDecoration(
                       color: AppColors.primaryTint10,
                       borderRadius: BorderRadius.circular(999),
@@ -3711,8 +4950,7 @@ class _WebRecommendationDashboardState
                         color: const Color(0xFFF4B400).withValues(alpha: 0.2),
                         borderRadius: BorderRadius.circular(6),
                         border: Border.all(
-                          color:
-                              const Color(0xFFF4B400).withValues(alpha: 0.4),
+                          color: const Color(0xFFF4B400).withValues(alpha: 0.4),
                         ),
                       ),
                       child: Text(
@@ -3750,8 +4988,7 @@ class _WebRecommendationDashboardState
                   spacing: 8,
                   runSpacing: 8,
                   children: [
-                    _MetricPill(
-                        label: 'Students', value: '${_users.length}'),
+                    _MetricPill(label: 'Students', value: '${_users.length}'),
                     _MetricPill(
                         label: 'Content Pool', value: '${_posts.length}'),
                     _MetricPill(
@@ -3782,8 +5019,7 @@ class _WebRecommendationDashboardState
                               ),
                             ),
                             Text(
-                              currentUser.profile?.faculty ??
-                                  currentUser.email,
+                              currentUser.profile?.faculty ?? currentUser.email,
                               style: GoogleFonts.plusJakartaSans(
                                 color: Colors.white.withValues(alpha: 0.7),
                                 fontSize: 11,
@@ -3794,8 +5030,7 @@ class _WebRecommendationDashboardState
                           ],
                         ),
                       ),
-                      if ((currentUser.profile?.programName ?? '')
-                          .isNotEmpty)
+                      if ((currentUser.profile?.programName ?? '').isNotEmpty)
                         Container(
                           padding: const EdgeInsets.symmetric(
                               horizontal: 10, vertical: 5),
@@ -3827,85 +5062,183 @@ class _WebRecommendationDashboardState
 
   Widget _kMeansPanel(Color textPrimary, Color textSecondary) {
     final trace = _currentKMeansTrace;
+
+    final finalCentroids = trace.iterations.isNotEmpty
+        ? trace.iterations.last.centroids
+        : const <_FeatureVector>[];
+
     final counts = <int, int>{0: 0, 1: 0, 2: 0};
     for (final cluster in trace.finalAssignments.values) {
       counts[cluster] = (counts[cluster] ?? 0) + 1;
     }
 
+    const clusterColors = <Color>[
+      Color(0xFF1F6FEB),
+      Color(0xFF0F9D58),
+      Color(0xFFE67E22),
+    ];
+    final clusterNames =
+        List.generate(3, (i) => _clusterName(i, finalCentroids));
+
     return _panel(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          // ── Header ──────────────────────────────────────────────────────────
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: AppColors.primary.withValues(alpha: 0.10),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: const Icon(Icons.bubble_chart_rounded,
+                    size: 18, color: AppColors.primary),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Step 1: K-Means Clustering',
+                      style: GoogleFonts.plusJakartaSans(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 14,
+                          color: textPrimary),
+                    ),
+                    Text(
+                      'Student cohort grouping by skills, activity & profile completeness',
+                      style: GoogleFonts.plusJakartaSans(
+                          fontSize: 11, color: textSecondary),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+
+          // ── Cluster summary cards ────────────────────────────────────────────
+          Row(
+            children: List.generate(3, (i) {
+              final count = counts[i] ?? 0;
+              final color = clusterColors[i];
+              final name = clusterNames[i];
+              return Expanded(
+                child: Padding(
+                  padding: EdgeInsets.only(right: i < 2 ? 10 : 0),
+                  child: Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: color.withValues(alpha: 0.07),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: color.withValues(alpha: 0.28)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Container(
+                              width: 8,
+                              height: 8,
+                              decoration: BoxDecoration(
+                                  color: color, shape: BoxShape.circle),
+                            ),
+                            const SizedBox(width: 5),
+                            Expanded(
+                              child: Text(
+                                name,
+                                style: GoogleFonts.plusJakartaSans(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w700,
+                                    color: color),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 5),
+                        Text(
+                          '$count',
+                          style: GoogleFonts.plusJakartaSans(
+                              fontSize: 22,
+                              fontWeight: FontWeight.w800,
+                              color: textPrimary),
+                        ),
+                        Text(
+                          'students',
+                          style: GoogleFonts.plusJakartaSans(
+                              fontSize: 10, color: textSecondary),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            }),
+          ),
+          const SizedBox(height: 14),
+
+          // ── Convergence trace ────────────────────────────────────────────────
           Text(
-            'Step 1: K-means clustering trace',
+            'Convergence Trace',
             style: GoogleFonts.plusJakartaSans(
-              fontWeight: FontWeight.w700,
-              fontSize: 14,
-              color: textPrimary,
-            ),
+                fontWeight: FontWeight.w700, fontSize: 12, color: textPrimary),
           ),
           const SizedBox(height: 6),
-          Text(
-            'Students are projected into a 3D feature vector: skills density, activity density, and profile completeness. The chart and iteration blocks below show how cluster membership stabilizes over time.',
-            style: GoogleFonts.plusJakartaSans(
-              fontSize: 12,
-              height: 1.45,
-              color: textSecondary,
-            ),
-          ),
-          const SizedBox(height: 10),
           ...trace.iterations.map((iteration) {
             final iterationCounts = <int, int>{0: 0, 1: 0, 2: 0};
             for (final cluster in iteration.assignments.values) {
               iterationCounts[cluster] = (iterationCounts[cluster] ?? 0) + 1;
             }
             return Padding(
-              padding: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.only(bottom: 6),
               child: Container(
-                padding: const EdgeInsets.all(10),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                 decoration: BoxDecoration(
-                  color: AppColors.primary.withValues(alpha: 0.06),
-                  borderRadius: BorderRadius.circular(10),
+                  color: AppColors.primary.withValues(alpha: 0.04),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                      color: AppColors.primary.withValues(alpha: 0.10)),
                 ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                child: Row(
                   children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            'Iteration ${iteration.iteration}',
-                            style: GoogleFonts.plusJakartaSans(
-                              fontWeight: FontWeight.w700,
-                              fontSize: 12,
-                              color: textPrimary,
-                            ),
-                          ),
-                        ),
-                        Text(
-                          'C0:${iterationCounts[0]}  C1:${iterationCounts[1]}  C2:${iterationCounts[2]}',
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 12,
-                            color: textSecondary,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
                     Text(
-                      iteration.centroids
-                          .asMap()
-                          .entries
-                          .map(
-                            (entry) => 'Centroid ${entry.key}: '
-                                'skills=${_d(entry.value.skillsDensity)}, '
-                                'activity=${_d(entry.value.activityDensity)}, '
-                                'complete=${_d(entry.value.completeness)}',
-                          )
-                          .join(' | '),
+                      'Iter ${iteration.iteration}',
                       style: GoogleFonts.plusJakartaSans(
-                        fontSize: 11,
-                        color: textSecondary,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 11,
+                          color: textPrimary),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Wrap(
+                        spacing: 10,
+                        children: List.generate(3, (i) {
+                          return Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                width: 6,
+                                height: 6,
+                                decoration: BoxDecoration(
+                                    color: clusterColors[i],
+                                    shape: BoxShape.circle),
+                              ),
+                              const SizedBox(width: 3),
+                              Text(
+                                '${iterationCounts[i] ?? 0}',
+                                style: GoogleFonts.plusJakartaSans(
+                                    fontSize: 11, color: textSecondary),
+                              ),
+                            ],
+                          );
+                        }),
                       ),
                     ),
                   ],
@@ -3913,48 +5246,73 @@ class _WebRecommendationDashboardState
               ),
             );
           }),
+          const SizedBox(height: 12),
+
+          // ── Final student assignments ────────────────────────────────────────
+          Text(
+            'Final Student Assignments',
+            style: GoogleFonts.plusJakartaSans(
+                fontWeight: FontWeight.w700, fontSize: 12, color: textPrimary),
+          ),
           const SizedBox(height: 6),
           Wrap(
             spacing: 6,
             runSpacing: 6,
             children: trace.points.map((point) {
-              final cluster = trace.finalAssignments[point.user.id] ?? 0;
+              final cluster =
+                  (trace.finalAssignments[point.user.id] ?? 0).clamp(0, 2);
+              final color = clusterColors[cluster];
               return Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 decoration: BoxDecoration(
-                  color: AppColors.primary.withValues(alpha: 0.10),
+                  color: color.withValues(alpha: 0.09),
                   borderRadius: BorderRadius.circular(999),
+                  border: Border.all(color: color.withValues(alpha: 0.30)),
                 ),
-                child: Text(
-                  '${_displayName(point.user)} -> C$cluster',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                  ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 6,
+                      height: 6,
+                      decoration:
+                          BoxDecoration(color: color, shape: BoxShape.circle),
+                    ),
+                    const SizedBox(width: 5),
+                    Text(
+                      _displayName(point.user),
+                      style: GoogleFonts.plusJakartaSans(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: color),
+                    ),
+                  ],
                 ),
               );
             }).toList(growable: false),
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 16),
+
+          // ── Visualizations ───────────────────────────────────────────────────
           LayoutBuilder(
             builder: (context, constraints) {
               final isCompact = constraints.maxWidth < 900;
               final histogram = JsVisualizationPanel(
-                chartId:
-                    'kmeans-${_selectedUserId ?? 'none'}-${_chartToken(_selectedFaculty)}',
+                chartId: 'kmeans-${_chartToken(_selectedFaculty)}',
                 title: 'Cluster distribution (histogram)',
-                labels: const ['Cluster 0', 'Cluster 1', 'Cluster 2'],
+                labels: clusterNames,
                 values: [
                   (counts[0] ?? 0).toDouble(),
                   (counts[1] ?? 0).toDouble(),
                   (counts[2] ?? 0).toDouble(),
                 ],
                 color: AppColors.primary,
-                height: 240,
+                height: 260,
               );
               final scatter = _ClusterScatterPlot(
                 points: trace.points,
                 assignments: trace.finalAssignments,
+                clusterNames: clusterNames,
               );
 
               if (isCompact) {
@@ -4016,7 +5374,8 @@ class _WebRecommendationDashboardState
             decoration: BoxDecoration(
               color: AppColors.mustGold.withValues(alpha: 0.12),
               borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: AppColors.mustGold.withValues(alpha: 0.35)),
+              border:
+                  Border.all(color: AppColors.mustGold.withValues(alpha: 0.35)),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -4112,12 +5471,31 @@ class _WebRecommendationDashboardState
                         ),
                       ),
                     ),
-                    DataCell(SizedBox(width: 54, child: Text(_d(breakdown['content_similarity']), style: GoogleFonts.plusJakartaSans(fontSize: 11)))),
-                    DataCell(SizedBox(width: 54, child: Text(_d(breakdown['behavioral_relevance']), style: GoogleFonts.plusJakartaSans(fontSize: 11)))),
-                    DataCell(SizedBox(width: 54, child: Text(_d(breakdown['cluster_affinity']), style: GoogleFonts.plusJakartaSans(fontSize: 11)))),
-                    DataCell(SizedBox(width: 54, child: Text(_d(breakdown['quality_score']), style: GoogleFonts.plusJakartaSans(fontSize: 11)))),
-                    DataCell(SizedBox(width: 54, child: Text(_d(breakdown['freshness']), style: GoogleFonts.plusJakartaSans(fontSize: 11)))),
-                    DataCell(SizedBox(width: 54, child: Text(_d(item.score), style: GoogleFonts.plusJakartaSans(fontSize: 11, fontWeight: FontWeight.w700)))),
+                    DataCell(SizedBox(
+                        width: 54,
+                        child: Text(_d(breakdown['content_similarity']),
+                            style: GoogleFonts.plusJakartaSans(fontSize: 11)))),
+                    DataCell(SizedBox(
+                        width: 54,
+                        child: Text(_d(breakdown['behavioral_relevance']),
+                            style: GoogleFonts.plusJakartaSans(fontSize: 11)))),
+                    DataCell(SizedBox(
+                        width: 54,
+                        child: Text(_d(breakdown['cluster_affinity']),
+                            style: GoogleFonts.plusJakartaSans(fontSize: 11)))),
+                    DataCell(SizedBox(
+                        width: 54,
+                        child: Text(_d(breakdown['quality_score']),
+                            style: GoogleFonts.plusJakartaSans(fontSize: 11)))),
+                    DataCell(SizedBox(
+                        width: 54,
+                        child: Text(_d(breakdown['freshness']),
+                            style: GoogleFonts.plusJakartaSans(fontSize: 11)))),
+                    DataCell(SizedBox(
+                        width: 54,
+                        child: Text(_d(item.score),
+                            style: GoogleFonts.plusJakartaSans(
+                                fontSize: 11, fontWeight: FontWeight.w700)))),
                   ],
                 );
               }).toList(growable: false),
@@ -4130,9 +5508,10 @@ class _WebRecommendationDashboardState
 
   Widget _generalLocalMathPanel(Color textPrimary, Color textSecondary) {
     const weights = {
-      'profile_score': 0.54,
-      'project_portfolio_score': 0.34,
-      'follower_score': 0.12,
+      'lecturer_student_rating': 0.42,
+      'profile_score': 0.30,
+      'project_portfolio_score': 0.20,
+      'follower_score': 0.08,
       'sentiment_delta': 0.12,
     };
 
@@ -4154,7 +5533,8 @@ class _WebRecommendationDashboardState
             decoration: BoxDecoration(
               color: AppColors.primary.withValues(alpha: 0.08),
               borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: AppColors.primary.withValues(alpha: 0.25)),
+              border:
+                  Border.all(color: AppColors.primary.withValues(alpha: 0.25)),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -4169,7 +5549,7 @@ class _WebRecommendationDashboardState
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'Use the same shared scorer as mobile leaderboard: profile + project portfolio + follower strength, then sentiment delta.',
+                  'Use the same shared scorer as mobile leaderboard: lecturer ranking first, then profile, project portfolio, follower strength, and sentiment delta.',
                   style: GoogleFonts.plusJakartaSans(
                     fontSize: 12,
                     color: textSecondary,
@@ -4186,7 +5566,7 @@ class _WebRecommendationDashboardState
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'base = 0.54*profile + 0.34*project_portfolio + 0.12*follower',
+                  'base = 0.42*lecturer_rating + 0.30*profile + 0.20*project_portfolio + 0.08*follower',
                   style: GoogleFonts.plusJakartaSans(
                     fontSize: 12,
                     color: textPrimary,
@@ -4202,7 +5582,7 @@ class _WebRecommendationDashboardState
                   ),
                 ),
                 Text(
-                  'final_score = clamp(base_score + sentiment_delta, 0, 1)',
+                  'final_score = clamp(base + sentiment_delta, 0, 1)',
                   style: GoogleFonts.plusJakartaSans(
                     fontSize: 12,
                     color: textPrimary,
@@ -4259,14 +5639,42 @@ class _WebRecommendationDashboardState
                 final breakdown = item.scoreBreakdown;
                 return DataRow(
                   cells: [
-                    DataCell(SizedBox(width: 130, child: Text(_displayName(item.user), maxLines: 1, overflow: TextOverflow.ellipsis, style: GoogleFonts.plusJakartaSans(fontSize: 11)))),
-                    DataCell(SizedBox(width: 40, child: Text('C${item.cluster}', style: GoogleFonts.plusJakartaSans(fontSize: 11)))),
-                    DataCell(SizedBox(width: 54, child: Text(_d(breakdown['activity_score']), style: GoogleFonts.plusJakartaSans(fontSize: 11)))),
-                    DataCell(SizedBox(width: 54, child: Text(_d(breakdown['profile_post_score']), style: GoogleFonts.plusJakartaSans(fontSize: 11)))),
-                    DataCell(SizedBox(width: 54, child: Text(_d(breakdown['profile_collab_score']), style: GoogleFonts.plusJakartaSans(fontSize: 11)))),
-                    DataCell(SizedBox(width: 54, child: Text(_d(breakdown['follower_score']), style: GoogleFonts.plusJakartaSans(fontSize: 11)))),
-                    DataCell(SizedBox(width: 54, child: Text(_d(breakdown['ai_comment_sentiment']), style: GoogleFonts.plusJakartaSans(fontSize: 11, fontWeight: FontWeight.w700)))),
-                    DataCell(SizedBox(width: 54, child: Text(_d(item.score), style: GoogleFonts.plusJakartaSans(fontSize: 11, fontWeight: FontWeight.w700)))),
+                    DataCell(SizedBox(
+                        width: 130,
+                        child: Text(_displayName(item.user),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: GoogleFonts.plusJakartaSans(fontSize: 11)))),
+                    DataCell(SizedBox(
+                        width: 40,
+                        child: Text('C${item.cluster}',
+                            style: GoogleFonts.plusJakartaSans(fontSize: 11)))),
+                    DataCell(SizedBox(
+                        width: 54,
+                        child: Text(_d(breakdown['activity_score']),
+                            style: GoogleFonts.plusJakartaSans(fontSize: 11)))),
+                    DataCell(SizedBox(
+                        width: 54,
+                        child: Text(_d(breakdown['profile_post_score']),
+                            style: GoogleFonts.plusJakartaSans(fontSize: 11)))),
+                    DataCell(SizedBox(
+                        width: 54,
+                        child: Text(_d(breakdown['profile_collab_score']),
+                            style: GoogleFonts.plusJakartaSans(fontSize: 11)))),
+                    DataCell(SizedBox(
+                        width: 54,
+                        child: Text(_d(breakdown['follower_score']),
+                            style: GoogleFonts.plusJakartaSans(fontSize: 11)))),
+                    DataCell(SizedBox(
+                        width: 54,
+                        child: Text(_d(breakdown['ai_comment_sentiment']),
+                            style: GoogleFonts.plusJakartaSans(
+                                fontSize: 11, fontWeight: FontWeight.w700)))),
+                    DataCell(SizedBox(
+                        width: 54,
+                        child: Text(_d(item.score),
+                            style: GoogleFonts.plusJakartaSans(
+                                fontSize: 11, fontWeight: FontWeight.w700)))),
                   ],
                 );
               }).toList(growable: false),
@@ -4441,10 +5849,12 @@ class _WebRecommendationDashboardState
               ],
               rows: rows.map((item) {
                 final breakdown = item.scoreBreakdown;
-                final localScore =
-                    breakdown['local_score'] ?? breakdown['blended_score'] ?? item.score;
-                final aiScore =
-                    breakdown['openai_score'] ?? breakdown['blended_score'] ?? item.score;
+                final localScore = breakdown['local_score'] ??
+                    breakdown['blended_score'] ??
+                    item.score;
+                final aiScore = breakdown['openai_score'] ??
+                    breakdown['blended_score'] ??
+                    item.score;
                 return DataRow(
                   cells: [
                     DataCell(
@@ -4458,9 +5868,19 @@ class _WebRecommendationDashboardState
                         ),
                       ),
                     ),
-                    DataCell(SizedBox(width: 54, child: Text(_d(localScore), style: GoogleFonts.plusJakartaSans(fontSize: 11)))),
-                    DataCell(SizedBox(width: 54, child: Text(_d(aiScore), style: GoogleFonts.plusJakartaSans(fontSize: 11)))),
-                    DataCell(SizedBox(width: 54, child: Text(_d(item.score), style: GoogleFonts.plusJakartaSans(fontSize: 11, fontWeight: FontWeight.w700)))),
+                    DataCell(SizedBox(
+                        width: 54,
+                        child: Text(_d(localScore),
+                            style: GoogleFonts.plusJakartaSans(fontSize: 11)))),
+                    DataCell(SizedBox(
+                        width: 54,
+                        child: Text(_d(aiScore),
+                            style: GoogleFonts.plusJakartaSans(fontSize: 11)))),
+                    DataCell(SizedBox(
+                        width: 54,
+                        child: Text(_d(item.score),
+                            style: GoogleFonts.plusJakartaSans(
+                                fontSize: 11, fontWeight: FontWeight.w700)))),
                   ],
                 );
               }).toList(growable: false),
@@ -4470,7 +5890,6 @@ class _WebRecommendationDashboardState
       ),
     );
   }
-
 
   Widget _benchmarkPanel(Color textPrimary, Color textSecondary) {
     final benchmark = _benchmark;
@@ -4490,6 +5909,7 @@ class _WebRecommendationDashboardState
       ..sort((a, b) => b.value.compareTo(a.value));
     final logEntries = benchmark.algorithmLogCounts.entries.toList()
       ..sort((a, b) => b.value.compareTo(a.value));
+    final opportunityBench = benchmark.opportunityMatchValidation;
 
     return _panel(
       child: Column(
@@ -4536,6 +5956,18 @@ class _WebRecommendationDashboardState
               _InlineMetricChip(
                 label: 'compared_count',
                 value: '${benchmark.comparedCount}',
+              ),
+              _InlineMetricChip(
+                label: 'opp_groups',
+                value: '${opportunityBench.opportunityCount}',
+              ),
+              _InlineMetricChip(
+                label: 'opp_skill_fit',
+                value: opportunityBench.averageSkillFit.toStringAsFixed(3),
+              ),
+              _InlineMetricChip(
+                label: 'strong_skill_hits',
+                value: '${opportunityBench.strongSkillMatchCount}',
               ),
             ],
           ),
@@ -4626,7 +6058,7 @@ class _WebRecommendationDashboardState
           ),
           const SizedBox(height: 6),
           Text(
-            'These are the video-first items that the selected student would see after local ranking and the AI-preview blend.',
+            'These are the recommended videos the selected student would see after queue filtering, local scoring, AI-preview blend, cross-faculty exploration, and every-six video advert insertion.',
             style: GoogleFonts.plusJakartaSans(
               fontSize: 12,
               color: textSecondary,
@@ -4659,14 +6091,16 @@ class _WebRecommendationDashboardState
   }
 
   Widget _personalResultsPanel(Color textPrimary, Color textSecondary) {
-    final projectResults = _personalAiResults
-        .where((item) => item.post.type != 'opportunity')
-        .take(4)
-        .toList(growable: false);
-    final opportunityResults = _personalAiResults
-        .where((item) => item.post.type == 'opportunity')
-        .take(4)
-        .toList(growable: false);
+    final selectedUser = _selectedUser;
+    final isStudent = selectedUser?.isStudent ?? true;
+    final hasCollaboratorRows = _opportunityCollaboratorGroups.isNotEmpty ||
+        _collaboratorResults.isNotEmpty;
+    final graph = selectedUser == null
+        ? null
+        : _buildCollaboratorSkillGraph(
+            currentUser: selectedUser,
+            collaborators: _collaboratorResults.take(8).toList(growable: false),
+          );
 
     return _panel(
       child: Column(
@@ -4682,7 +6116,9 @@ class _WebRecommendationDashboardState
           ),
           const SizedBox(height: 6),
           Text(
-            'Personal recommendation combines ranked projects, ranked opportunities, and collaborator suggestions generated from the selected student profile and recent-session signals.',
+            isStudent
+                ? 'Personalized web output now mirrors mobile: potential collaborators are separated from the opportunities this student is qualified for.'
+                : 'Lecturer/staff view prioritizes the students most suitable for the opportunities they posted.',
             style: GoogleFonts.plusJakartaSans(
               fontSize: 12,
               height: 1.45,
@@ -4691,124 +6127,126 @@ class _WebRecommendationDashboardState
           ),
           const SizedBox(height: 10),
           _ResultSubsection(
-            title: 'Projects',
+            title: isStudent
+                ? 'Potential collaborators'
+                : 'Potential collaborators for posted opportunities',
             child: Column(
-              children: projectResults
-                  .asMap()
-                  .entries
-                  .map(
-                    (entry) => _RankedPostTile(
-                      rank: entry.key + 1,
-                      item: entry.value,
-                    ),
-                  )
-                  .toList(growable: false),
-            ),
-          ),
-          const SizedBox(height: 10),
-          _ResultSubsection(
-            title: 'Opportunities',
-            child: Column(
-              children: opportunityResults
-                  .asMap()
-                  .entries
-                  .map(
-                    (entry) => _RankedPostTile(
-                      rank: entry.key + 1,
-                      item: entry.value,
-                    ),
-                  )
-                  .toList(growable: false),
-            ),
-          ),
-          const SizedBox(height: 10),
-          _ResultSubsection(
-            title: 'Potential collaborators',
-            child: Column(
-              children: _collaboratorResults
-                  .take(4)
-                  .toList(growable: false)
-                  .asMap()
-                  .entries
-                  .map((entry) {
-                final item = entry.value;
-                return Container(
-                  margin: const EdgeInsets.only(bottom: 8),
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: AppColors.primary.withValues(alpha: 0.04),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: AppColors.primary.withValues(alpha: 0.14),
-                    ),
-                  ),
-                  child: Row(
-                    children: [
-                      _UserAvatar(user: item.user, radius: 20),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                Text(
-                                  '#${entry.key + 1}',
-                                  style: GoogleFonts.plusJakartaSans(
-                                    fontWeight: FontWeight.w800,
-                                    color: AppColors.primary,
-                                    fontSize: 12,
-                                  ),
-                                ),
-                                const SizedBox(width: 6),
-                                Expanded(
-                                  child: Text(
-                                    _displayName(item.user),
-                                    style: GoogleFonts.plusJakartaSans(
-                                      fontWeight: FontWeight.w700,
-                                      color: textPrimary,
-                                      fontSize: 13,
-                                    ),
-                                  ),
-                                ),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 8, vertical: 3),
-                                  decoration: BoxDecoration(
-                                    color: AppColors.primary
-                                        .withValues(alpha: 0.1),
-                                    borderRadius: BorderRadius.circular(999),
-                                  ),
-                                  child: Text(
-                                    _d(item.score),
-                                    style: GoogleFonts.plusJakartaSans(
-                                      fontWeight: FontWeight.w800,
-                                      color: AppColors.primaryDark,
-                                      fontSize: 11,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            if (item.matchedSkills.isNotEmpty) ...[
-                              const SizedBox(height: 4),
-                              Text(
-                                'Skills: ${item.matchedSkills.join(', ')}',
-                                style: GoogleFonts.plusJakartaSans(
-                                  fontSize: 11,
-                                  color: textSecondary,
-                                ),
-                              ),
-                            ],
-                          ],
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (_opportunityCollaboratorGroups.isNotEmpty) ...[
+                  ..._opportunityCollaboratorGroups
+                      .take(3)
+                      .toList(growable: false)
+                      .map(
+                        (group) => _WebOpportunityGroupCard(
+                          group: group,
+                          textPrimary: textPrimary,
+                          textSecondary: textSecondary,
                         ),
                       ),
-                    ],
+                ],
+                if (_collaboratorResults.isNotEmpty) ...[
+                  if (_opportunityCollaboratorGroups.isNotEmpty)
+                    const SizedBox(height: 4),
+                  Text(
+                    'General skill-similarity matches',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                      color: textSecondary,
+                    ),
                   ),
-                );
-              }).toList(growable: false),
+                  const SizedBox(height: 8),
+                  if (graph != null && graph.nodes.isNotEmpty) ...[
+                    _CollaboratorGraphSummary(
+                      graph: graph,
+                      textSecondary: textSecondary,
+                    ),
+                    const SizedBox(height: 8),
+                    JsSkillGraphPanel(
+                      graphId:
+                          'personal-${_selectedUserId ?? 'none'}-${_collaboratorResults.length}',
+                      title:
+                          'Skill graph: direct and transitive collaborator paths',
+                      nodes: graph.nodes,
+                      edges: graph.edges,
+                      height: 350,
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+                  ..._collaboratorResults
+                      .take(5)
+                      .toList(growable: false)
+                      .asMap()
+                      .entries
+                      .map(
+                        (entry) => _WebCollaboratorTile(
+                          rank: entry.key + 1,
+                          item: entry.value,
+                          textPrimary: textPrimary,
+                          textSecondary: textSecondary,
+                        ),
+                      ),
+                ],
+                if (!hasCollaboratorRows)
+                  _WebEmptyRecommendationBox(
+                    message:
+                        'No collaborator candidates for this selected profile yet.',
+                    textSecondary: textSecondary,
+                  ),
+              ],
             ),
           ),
+          if (isStudent) ...[
+            const SizedBox(height: 12),
+            _ResultSubsection(
+              title: 'Opportunities recommended for this student',
+              child: Column(
+                children: _opportunityFitResults.isEmpty
+                    ? [
+                        _WebEmptyRecommendationBox(
+                          message:
+                              'No active opportunity matches this student strongly enough yet.',
+                          textSecondary: textSecondary,
+                        ),
+                      ]
+                    : _opportunityFitResults
+                        .take(6)
+                        .toList(growable: false)
+                        .asMap()
+                        .entries
+                        .map(
+                          (entry) => _WebOpportunityFitTile(
+                            rank: entry.key + 1,
+                            item: entry.value,
+                            textPrimary: textPrimary,
+                            textSecondary: textSecondary,
+                          ),
+                        )
+                        .toList(growable: false),
+              ),
+            ),
+          ],
+          if (_personalAiResults.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            _ResultSubsection(
+              title: 'Ranked content context',
+              child: Column(
+                children: _personalAiResults
+                    .take(4)
+                    .toList(growable: false)
+                    .asMap()
+                    .entries
+                    .map(
+                      (entry) => _RankedPostTile(
+                        rank: entry.key + 1,
+                        item: entry.value,
+                      ),
+                    )
+                    .toList(growable: false),
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -4878,9 +6316,8 @@ class _WebRecommendationDashboardState
                         '$rank',
                         style: GoogleFonts.plusJakartaSans(
                           fontWeight: FontWeight.w900,
-                          color: rank <= 3
-                              ? Colors.white
-                              : AppColors.mustGoldDark,
+                          color:
+                              rank <= 3 ? Colors.white : AppColors.mustGoldDark,
                           fontSize: 12,
                         ),
                       ),
@@ -4917,8 +6354,8 @@ class _WebRecommendationDashboardState
                   ),
                   const SizedBox(width: 8),
                   Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 7, vertical: 3),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
                     decoration: BoxDecoration(
                       color: clusterColor.withValues(alpha: 0.12),
                       borderRadius: BorderRadius.circular(999),
@@ -5006,6 +6443,9 @@ class _WebRecommendationDashboardState
   }
 
   List<RecommendedPost> get _topBarCoverageRows {
+    if (!_activeSectionNeedsSelectedStudent) {
+      return const <RecommendedPost>[];
+    }
     switch (_activeSection) {
       case _DashboardSection.studentLab:
         return _postResultsFor(_studentLabCategory, true);
@@ -5018,14 +6458,12 @@ class _WebRecommendationDashboardState
       case _DashboardSection.benchmark:
         return _activeAiPostResults;
       default:
-        return <RecommendedPost>[
-          ..._feedAiResults,
-          ..._personalAiResults,
-        ];
+        return const <RecommendedPost>[];
     }
   }
 
   HybridRerankDiagnostics? get _topBarAiDiagnostics {
+    if (!_activeSectionNeedsSelectedStudent) return null;
     switch (_activeSection) {
       case _DashboardSection.studentLab:
         if (_studentLabCategory == _WebRecommendationCategory.feed) {
@@ -5071,7 +6509,7 @@ class _WebRecommendationDashboardState
       case _WebRecommendationCategory.feed:
         return 'Feed recommendation ranks video-first posts for the selected student. It explains why one video rises above another using local weights, then shows a separate AI rerank stage.';
       case _WebRecommendationCategory.personalized:
-        return 'Personal recommendation combines projects, opportunities, and collaborator suggestions using the selected student profile together with recent-session signals.';
+        return 'Personal recommendation separates potential collaborators from opportunities the selected student is qualified for, using the same matching weights as mobile.';
       case _WebRecommendationCategory.general:
         return 'General recommendation ranks students irrespective of a viewer. It is cohort-based, faculty-filtered, and designed to surface the strongest overall student profiles.';
     }
@@ -5121,6 +6559,584 @@ class _ResultSubsection extends StatelessWidget {
       ],
     );
   }
+}
+
+class _WebOpportunityCollaboratorGroup {
+  const _WebOpportunityCollaboratorGroup({
+    required this.opportunity,
+    required this.matches,
+  });
+
+  final PostModel opportunity;
+  final List<RecommendedUser> matches;
+}
+
+class _WebOpportunityFit {
+  const _WebOpportunityFit({
+    required this.opportunity,
+    required this.recommendation,
+    required this.qualification,
+    required this.requirements,
+  });
+
+  final PostModel opportunity;
+  final RecommendedUser recommendation;
+  final double qualification;
+  final List<String> requirements;
+}
+
+class _CollaboratorSkillGraph {
+  const _CollaboratorSkillGraph({
+    required this.nodes,
+    required this.edges,
+    required this.transitiveCount,
+    required this.maxGraphAffinity,
+  });
+
+  final List<SkillGraphNode> nodes;
+  final List<SkillGraphEdge> edges;
+  final int transitiveCount;
+  final double maxGraphAffinity;
+}
+
+class _CollaboratorGraphSummary extends StatelessWidget {
+  const _CollaboratorGraphSummary({
+    required this.graph,
+    required this.textSecondary,
+  });
+
+  final _CollaboratorSkillGraph graph;
+  final Color textSecondary;
+
+  @override
+  Widget build(BuildContext context) {
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        _InlineMetricChip(label: 'vertices', value: '${graph.nodes.length}'),
+        _InlineMetricChip(label: 'edges', value: '${graph.edges.length}'),
+        _InlineMetricChip(
+          label: 'transitive_edges',
+          value: '${graph.transitiveCount}',
+        ),
+        _InlineMetricChip(
+          label: 'best_graph',
+          value: graph.maxGraphAffinity.toStringAsFixed(3),
+        ),
+        Text(
+          'Dashed green edges represent A -> bridge -> C transitive paths.',
+          style: GoogleFonts.plusJakartaSans(
+            fontSize: 11,
+            color: textSecondary,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _WebEmptyRecommendationBox extends StatelessWidget {
+  const _WebEmptyRecommendationBox({
+    required this.message,
+    required this.textSecondary,
+  });
+
+  final String message;
+  final Color textSecondary;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppColors.primary.withValues(alpha: 0.04),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: AppColors.primary.withValues(alpha: 0.14),
+        ),
+      ),
+      child: Text(
+        message,
+        style: GoogleFonts.plusJakartaSans(
+          fontSize: 12,
+          color: textSecondary,
+        ),
+      ),
+    );
+  }
+}
+
+class _WebOpportunityFitTile extends StatelessWidget {
+  const _WebOpportunityFitTile({
+    required this.rank,
+    required this.item,
+    required this.textPrimary,
+    required this.textSecondary,
+  });
+
+  final int rank;
+  final _WebOpportunityFit item;
+  final Color textPrimary;
+  final Color textSecondary;
+
+  @override
+  Widget build(BuildContext context) {
+    final opportunity = item.opportunity;
+    final recommendation = item.recommendation;
+    final qualificationPercent = (item.qualification * 100).round();
+    final overallPercent = (recommendation.score * 100).round();
+    final matchedSkills = recommendation.matchedSkills
+        .map(_webReadableSkill)
+        .where((skill) => skill.isNotEmpty)
+        .take(5)
+        .toList(growable: false);
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppColors.success.withValues(alpha: 0.045),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.success.withValues(alpha: 0.16)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 32,
+                height: 32,
+                decoration: BoxDecoration(
+                  color: AppColors.success.withValues(alpha: 0.13),
+                  shape: BoxShape.circle,
+                ),
+                child: Center(
+                  child: Text(
+                    '#$rank',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontWeight: FontWeight.w900,
+                      color: AppColors.success,
+                      fontSize: 11,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      opportunity.title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: GoogleFonts.plusJakartaSans(
+                        fontWeight: FontWeight.w800,
+                        color: textPrimary,
+                        fontSize: 13,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      opportunity.authorName ?? 'MUST StarTrack opportunity',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: GoogleFonts.plusJakartaSans(
+                        color: textSecondary,
+                        fontSize: 11,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              _WebFitPill(percent: qualificationPercent),
+            ],
+          ),
+          if ((opportunity.description ?? '').trim().isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(
+              opportunity.description!.trim(),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: GoogleFonts.plusJakartaSans(
+                color: textSecondary,
+                fontSize: 11,
+                height: 1.35,
+              ),
+            ),
+          ],
+          const SizedBox(height: 10),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(99),
+            child: LinearProgressIndicator(
+              value: item.qualification.clamp(0.0, 1.0).toDouble(),
+              minHeight: 7,
+              color: AppColors.success,
+              backgroundColor: AppColors.success.withValues(alpha: 0.13),
+            ),
+          ),
+          const SizedBox(height: 7),
+          Row(
+            children: [
+              Text(
+                '$qualificationPercent% qualification fit',
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.success,
+                ),
+              ),
+              const Spacer(),
+              Text(
+                '$overallPercent% overall match',
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: textSecondary,
+                ),
+              ),
+            ],
+          ),
+          if (item.requirements.isNotEmpty) ...[
+            const SizedBox(height: 9),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: item.requirements
+                  .map(
+                    (requirement) => _WebRequirementChip(
+                      label: requirement,
+                      highlighted: matchedSkills.any(
+                        (skill) =>
+                            skill.toLowerCase() == requirement.toLowerCase(),
+                      ),
+                    ),
+                  )
+                  .toList(growable: false),
+            ),
+          ],
+          if (matchedSkills.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(
+              'Matched: ${matchedSkills.join(', ')}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 11,
+                fontWeight: FontWeight.w800,
+                color: AppColors.success,
+              ),
+            ),
+          ],
+          if (opportunity.faculties.isNotEmpty ||
+              opportunity.opportunityDeadline != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              [
+                if (opportunity.faculties.isNotEmpty)
+                  'Faculty: ${opportunity.faculties.take(2).join(', ')}',
+                if (opportunity.opportunityDeadline != null)
+                  'Deadline: ${_webDateLabel(opportunity.opportunityDeadline!)}',
+              ].join('  |  '),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 10,
+                color: textSecondary,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _WebFitPill extends StatelessWidget {
+  const _WebFitPill({required this.percent});
+
+  final int percent;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+      decoration: BoxDecoration(
+        color: AppColors.success.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        '$percent%',
+        style: GoogleFonts.plusJakartaSans(
+          fontSize: 11,
+          fontWeight: FontWeight.w900,
+          color: AppColors.success,
+        ),
+      ),
+    );
+  }
+}
+
+class _WebRequirementChip extends StatelessWidget {
+  const _WebRequirementChip({
+    required this.label,
+    required this.highlighted,
+  });
+
+  final String label;
+  final bool highlighted;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: highlighted
+            ? AppColors.success.withValues(alpha: 0.14)
+            : AppColors.primary.withValues(alpha: 0.06),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(
+          color: highlighted
+              ? AppColors.success.withValues(alpha: 0.26)
+              : AppColors.primary.withValues(alpha: 0.10),
+        ),
+      ),
+      child: Text(
+        label,
+        style: GoogleFonts.plusJakartaSans(
+          fontSize: 10,
+          fontWeight: FontWeight.w700,
+          color: highlighted ? AppColors.success : AppColors.primaryDark,
+        ),
+      ),
+    );
+  }
+}
+
+class _WebOpportunityGroupCard extends StatelessWidget {
+  const _WebOpportunityGroupCard({
+    required this.group,
+    required this.textPrimary,
+    required this.textSecondary,
+  });
+
+  final _WebOpportunityCollaboratorGroup group;
+  final Color textPrimary;
+  final Color textSecondary;
+
+  @override
+  Widget build(BuildContext context) {
+    final opportunity = group.opportunity;
+    final skills = [
+      ...opportunity.skillsUsed,
+      if ((opportunity.areaOfExpertise ?? '').trim().isNotEmpty)
+        opportunity.areaOfExpertise!.trim(),
+    ].take(4).toList(growable: false);
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppColors.primary.withValues(alpha: 0.035),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.primary.withValues(alpha: 0.13)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.work_outline_rounded,
+                  size: 18, color: AppColors.primary),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  opportunity.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.plusJakartaSans(
+                    fontWeight: FontWeight.w800,
+                    color: textPrimary,
+                    fontSize: 13,
+                  ),
+                ),
+              ),
+              Text(
+                'top ${group.matches.length}',
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.primary,
+                ),
+              ),
+            ],
+          ),
+          if (skills.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(
+              'Required skills: ${skills.map(_webReadableSkill).join(', ')}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 11,
+                color: textSecondary,
+              ),
+            ),
+          ],
+          const SizedBox(height: 8),
+          ...group.matches.take(5).toList(growable: false).asMap().entries.map(
+                (entry) => _WebCollaboratorTile(
+                  rank: entry.key + 1,
+                  item: entry.value,
+                  textPrimary: textPrimary,
+                  textSecondary: textSecondary,
+                  compact: true,
+                ),
+              ),
+        ],
+      ),
+    );
+  }
+}
+
+class _WebCollaboratorTile extends StatelessWidget {
+  const _WebCollaboratorTile({
+    required this.rank,
+    required this.item,
+    required this.textPrimary,
+    required this.textSecondary,
+    this.compact = false,
+  });
+
+  final int rank;
+  final RecommendedUser item;
+  final Color textPrimary;
+  final Color textSecondary;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: EdgeInsets.all(compact ? 9 : 12),
+      decoration: BoxDecoration(
+        color: AppColors.primary.withValues(alpha: compact ? 0.025 : 0.04),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: AppColors.primary.withValues(alpha: compact ? 0.09 : 0.14),
+        ),
+      ),
+      child: Row(
+        children: [
+          _UserAvatar(user: item.user, radius: compact ? 17 : 20),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Text(
+                      '#$rank',
+                      style: GoogleFonts.plusJakartaSans(
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.primary,
+                        fontSize: 12,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        _webDisplayName(item.user),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.plusJakartaSans(
+                          fontWeight: FontWeight.w700,
+                          color: textPrimary,
+                          fontSize: compact ? 12 : 13,
+                        ),
+                      ),
+                    ),
+                    _WebScorePill(score: item.score),
+                  ],
+                ),
+                if (item.matchedSkills.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    'Skills: ${item.matchedSkills.map(_webReadableSkill).join(', ')}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 11,
+                      color: textSecondary,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _WebScorePill extends StatelessWidget {
+  const _WebScorePill({required this.score});
+
+  final double score;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: AppColors.primary.withValues(alpha: 0.1),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        score.toStringAsFixed(3),
+        style: GoogleFonts.plusJakartaSans(
+          fontWeight: FontWeight.w800,
+          color: AppColors.primaryDark,
+          fontSize: 11,
+        ),
+      ),
+    );
+  }
+}
+
+String _webDisplayName(UserModel user) {
+  final name = (user.displayName ?? '').trim();
+  return name.isNotEmpty ? name : user.email;
+}
+
+String _webReadableSkill(String value) {
+  return value
+      .trim()
+      .replaceAll(RegExp(r'[_-]+'), ' ')
+      .replaceAll(RegExp(r'\s+'), ' ');
+}
+
+String _webNormalizeGraphToken(String value) {
+  return value
+      .trim()
+      .toLowerCase()
+      .replaceAll(RegExp(r'[_-]+'), ' ')
+      .replaceAll(RegExp(r'\s+'), ' ');
+}
+
+String _webDateLabel(DateTime value) {
+  final local = value.toLocal();
+  final month = local.month.toString().padLeft(2, '0');
+  final day = local.day.toString().padLeft(2, '0');
+  return '${local.year}-$month-$day';
 }
 
 class _RankedPostTile extends StatelessWidget {
@@ -5262,38 +7278,77 @@ class _ClusterScatterPlot extends StatelessWidget {
   const _ClusterScatterPlot({
     required this.points,
     required this.assignments,
+    required this.clusterNames,
   });
 
   final List<_StudentPoint> points;
   final Map<String, int> assignments;
+  final List<String> clusterNames;
+
+  static const _clusterColors = <Color>[
+    Color(0xFF1F6FEB),
+    Color(0xFF0F9D58),
+    Color(0xFFE67E22),
+  ];
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Container(
-      height: 240,
-      padding: const EdgeInsets.all(10),
+      height: 260,
+      padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: AppColors.primary.withValues(alpha: 0.25)),
-        color: Colors.white,
+        border: Border.all(color: AppColors.primary.withValues(alpha: 0.20)),
+        color: isDark ? const Color(0xFF0D1524) : const Color(0xFFF8FBFF),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'Cluster spread plot (skills vs activity)',
+            'Cluster spread — skills vs activity',
             style: GoogleFonts.plusJakartaSans(
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: FontWeight.w700,
-              color: AppColors.textPrimaryLight,
+              color: isDark
+                  ? AppColors.textPrimaryDark
+                  : AppColors.textPrimaryLight,
             ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 5),
+          Wrap(
+            spacing: 10,
+            children: List.generate(
+              clusterNames.length.clamp(0, 3),
+              (i) => Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 8,
+                    height: 8,
+                    decoration: BoxDecoration(
+                        color: _clusterColors[i], shape: BoxShape.circle),
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                    clusterNames[i],
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w600,
+                      color: _clusterColors[i],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 6),
           Expanded(
             child: CustomPaint(
               painter: _ClusterScatterPainter(
                 points: points,
                 assignments: assignments,
+                isDark: isDark,
               ),
               child: const SizedBox.expand(),
             ),
@@ -5308,10 +7363,12 @@ class _ClusterScatterPainter extends CustomPainter {
   const _ClusterScatterPainter({
     required this.points,
     required this.assignments,
+    this.isDark = false,
   });
 
   final List<_StudentPoint> points;
   final Map<String, int> assignments;
+  final bool isDark;
 
   static const _clusterColors = <Color>[
     Color(0xFF1F6FEB),
@@ -5322,15 +7379,22 @@ class _ClusterScatterPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final chart = Rect.fromLTWH(30, 8, size.width - 42, size.height - 32);
-    final axisPaint = Paint()
-      ..color = const Color(0xFF9AA4B2)
-      ..strokeWidth = 1;
 
+    final axisColor =
+        isDark ? const Color(0xFF3D4F66) : const Color(0xFF9AA4B2);
+    final gridColor =
+        isDark ? const Color(0x1AFFFFFF) : const Color(0x1A0F172A);
+    final labelColor =
+        isDark ? const Color(0xFF8899AA) : const Color(0xFF5B6676);
+
+    final axisPaint = Paint()
+      ..color = axisColor
+      ..strokeWidth = 1;
     canvas.drawLine(chart.bottomLeft, chart.bottomRight, axisPaint);
     canvas.drawLine(chart.bottomLeft, chart.topLeft, axisPaint);
 
     final gridPaint = Paint()
-      ..color = const Color(0x1A0F172A)
+      ..color = gridColor
       ..strokeWidth = 1;
     for (var i = 1; i <= 4; i++) {
       final y = chart.bottom - (chart.height * (i / 5));
@@ -5340,11 +7404,12 @@ class _ClusterScatterPainter extends CustomPainter {
     for (final point in points) {
       final cluster = assignments[point.user.id] ?? 0;
       final color = _clusterColors[cluster.clamp(0, _clusterColors.length - 1)];
-      final x = chart.left + (point.vector.skillsDensity.clamp(0.0, 1.0) * chart.width);
-      final y = chart.bottom - (point.vector.activityDensity.clamp(0.0, 1.0) * chart.height);
+      final x = chart.left +
+          (point.vector.skillsDensity.clamp(0.0, 1.0) * chart.width);
+      final y = chart.bottom -
+          (point.vector.activityDensity.clamp(0.0, 1.0) * chart.height);
 
-      final dotPaint = Paint()..color = color;
-      canvas.drawCircle(Offset(x, y), 4.5, dotPaint);
+      canvas.drawCircle(Offset(x, y), 4.5, Paint()..color = color);
       canvas.drawCircle(
         Offset(x, y),
         7,
@@ -5358,16 +7423,17 @@ class _ClusterScatterPainter extends CustomPainter {
     final labelStyle = GoogleFonts.plusJakartaSans(
       fontSize: 10,
       fontWeight: FontWeight.w600,
-      color: const Color(0xFF5B6676),
+      color: labelColor,
     );
     final xPainter = TextPainter(
-      text: TextSpan(text: 'Skills density', style: labelStyle),
+      text: TextSpan(text: 'Skills density →', style: labelStyle),
       textDirection: TextDirection.ltr,
     )..layout();
-    xPainter.paint(canvas, Offset(chart.right - xPainter.width, chart.bottom + 8));
+    xPainter.paint(
+        canvas, Offset(chart.right - xPainter.width, chart.bottom + 6));
 
     final yPainter = TextPainter(
-      text: TextSpan(text: 'Activity', style: labelStyle),
+      text: TextSpan(text: 'Activity ↑', style: labelStyle),
       textDirection: TextDirection.ltr,
     )..layout();
     yPainter.paint(canvas, Offset(2, chart.top));
@@ -5375,7 +7441,9 @@ class _ClusterScatterPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _ClusterScatterPainter oldDelegate) {
-    return oldDelegate.points != points || oldDelegate.assignments != assignments;
+    return oldDelegate.points != points ||
+        oldDelegate.assignments != assignments ||
+        oldDelegate.isDark != isDark;
   }
 }
 
@@ -5719,5 +7787,3 @@ bool _isVideoCandidate(PostModel post) {
         lower.contains('video/upload');
   });
 }
-
-

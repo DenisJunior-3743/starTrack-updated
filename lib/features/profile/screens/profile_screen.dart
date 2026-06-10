@@ -18,7 +18,8 @@ import '../../../core/constants/app_dimensions.dart';
 import '../../../core/di/injection_container.dart';
 import '../../../core/router/route_names.dart';
 import '../../../core/utils/media_path_utils.dart';
-import '../../../data/models/post_model.dart';
+import '../../../data/local/dao/profile_event_dao.dart';
+import '../../../data/models/profile_event_model.dart';
 import '../../../data/models/user_model.dart';
 import '../../auth/bloc/auth_cubit.dart';
 import '../bloc/profile_cubit.dart';
@@ -48,8 +49,6 @@ class _GlowBlob extends StatelessWidget {
   }
 }
 
-bool _isVideoUrl(String url) => isVideoMediaPath(url);
-
 // ─────────────────────────────────────────────────────────────────────────────
 // Screen
 // ─────────────────────────────────────────────────────────────────────────────
@@ -65,12 +64,13 @@ class ProfileScreen extends StatefulWidget {
 class _ProfileScreenState extends State<ProfileScreen>
     with SingleTickerProviderStateMixin {
   bool _followLoading = false;
+  int _eventsRefreshToken = 0;
   late TabController _tabCtrl;
 
   @override
   void initState() {
     super.initState();
-    _tabCtrl = TabController(length: 3, vsync: this);
+    _tabCtrl = TabController(length: 2, vsync: this);
   }
 
   @override
@@ -80,8 +80,11 @@ class _ProfileScreenState extends State<ProfileScreen>
   }
 
   Future<void> _openEditProfile() async {
-    await context.push(RouteNames.editProfile);
+    final result = await context.push<bool>(RouteNames.editProfile);
     if (!mounted) return;
+    if (result == true) {
+      setState(() => _eventsRefreshToken++);
+    }
     await context.read<ProfileCubit>().reload();
   }
 
@@ -108,9 +111,8 @@ class _ProfileScreenState extends State<ProfileScreen>
     final pillBg = isDark
         ? Colors.white.withValues(alpha: 0.08)
         : Colors.white.withValues(alpha: 0.80);
-    final pillBorder = isDark
-        ? Colors.white.withValues(alpha: 0.12)
-        : const Color(0xFFE2E8F0);
+    final pillBorder =
+        isDark ? Colors.white.withValues(alpha: 0.12) : const Color(0xFFE2E8F0);
 
     return BlocBuilder<ProfileCubit, ProfileState>(
       builder: (context, state) {
@@ -217,10 +219,6 @@ class _ProfileScreenState extends State<ProfileScreen>
         final loaded = state as ProfileLoaded;
         final user = loaded.user;
         final posts = loaded.posts;
-        final photoPosts =
-            posts.where((p) => p.mediaUrls.any((u) => !_isVideoUrl(u))).toList();
-        final videoPosts =
-            posts.where((p) => p.mediaUrls.any(_isVideoUrl)).toList();
 
         return Scaffold(
           backgroundColor: Colors.transparent,
@@ -266,13 +264,6 @@ class _ProfileScreenState extends State<ProfileScreen>
                             fontWeight: FontWeight.w700, color: fgPrimary),
                       ),
                       centerTitle: true,
-                      actions: [
-                        IconButton(
-                          icon: Icon(Icons.share_rounded, color: fgPrimary),
-                          onPressed: () {},
-                          tooltip: 'Share profile',
-                        ),
-                      ],
                     ),
                     SliverToBoxAdapter(
                       child: _Header(
@@ -322,9 +313,8 @@ class _ProfileScreenState extends State<ProfileScreen>
                           controller: _tabCtrl,
                           indicatorColor: AppColors.primary,
                           labelColor: AppColors.primary,
-                          unselectedLabelColor: isDark
-                              ? Colors.white54
-                              : const Color(0xFF94A3B8),
+                          unselectedLabelColor:
+                              isDark ? Colors.white54 : const Color(0xFF94A3B8),
                           indicatorWeight: 2.5,
                           labelStyle: GoogleFonts.plusJakartaSans(
                               fontSize: 12, fontWeight: FontWeight.w700),
@@ -332,13 +322,8 @@ class _ProfileScreenState extends State<ProfileScreen>
                               fontSize: 12, fontWeight: FontWeight.w500),
                           tabs: const [
                             Tab(
-                                text: 'Photos',
-                                icon: Icon(Icons.photo_library_outlined,
-                                    size: 18)),
-                            Tab(
-                                text: 'Videos',
-                                icon: Icon(
-                                    Icons.play_circle_outline_rounded,
+                                text: 'Events',
+                                icon: Icon(Icons.auto_stories_outlined,
                                     size: 18)),
                             Tab(
                                 text: 'About',
@@ -355,18 +340,13 @@ class _ProfileScreenState extends State<ProfileScreen>
                   body: TabBarView(
                     controller: _tabCtrl,
                     children: [
-                      _ProjectsGrid(
-                        posts: photoPosts,
-                        emptyTitle: 'No photos yet',
-                        emptySubtitle: 'Published images will appear here.',
+                      _EventsTab(
+                        userId: user.id,
+                        refreshToken: _eventsRefreshToken,
                         isDark: isDark,
-                      ),
-                      _ProjectsGrid(
-                        posts: videoPosts,
-                        emptyTitle: 'No videos yet',
-                        emptySubtitle: 'Published videos will appear here.',
-                        preferVideoBadge: true,
-                        isDark: isDark,
+                        fgPrimary: fgPrimary,
+                        pillBg: pillBg,
+                        pillBorder: pillBorder,
                       ),
                       _AboutTab(
                         user: user,
@@ -416,8 +396,7 @@ class _Header extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final fgSecondary =
-        isDark ? Colors.white60 : const Color(0xFF64748B);
+    final fgSecondary = isDark ? Colors.white60 : const Color(0xFF64748B);
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
@@ -461,16 +440,12 @@ class _Header extends StatelessWidget {
                       ),
                       shape: BoxShape.circle,
                       border: Border.all(
-                        color: isDark
-                            ? const Color(0xFF061845)
-                            : Colors.white,
+                        color: isDark ? const Color(0xFF061845) : Colors.white,
                         width: 2,
                       ),
                     ),
                     child: Icon(
-                      isOwn
-                          ? Icons.camera_alt_rounded
-                          : Icons.verified_rounded,
+                      isOwn ? Icons.camera_alt_rounded : Icons.verified_rounded,
                       size: 16,
                       color: Colors.white,
                     ),
@@ -493,31 +468,32 @@ class _Header extends StatelessWidget {
           ),
           const SizedBox(height: 4),
 
-          // Reg number pill
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-            decoration: BoxDecoration(
-              color: AppColors.primary.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(AppDimensions.radiusFull),
-            ),
-            child: Text(
-              _regNumber(),
-              style: GoogleFonts.plusJakartaSans(
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-                color: AppColors.primary,
-                letterSpacing: 0.2,
+          if (_regNumber() != null) ...[
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+              decoration: BoxDecoration(
+                color: AppColors.primary.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(AppDimensions.radiusFull),
+              ),
+              child: Text(
+                _regNumber()!,
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.primary,
+                  letterSpacing: 0.2,
+                ),
               ),
             ),
-          ),
-          const SizedBox(height: 6),
+            const SizedBox(height: 6),
+          ],
 
           // Faculty
           Text(
             user.profile?.faculty ??
                 'Mbarara University of Science & Technology',
-            style: GoogleFonts.plusJakartaSans(
-                fontSize: 13, color: fgSecondary),
+            style:
+                GoogleFonts.plusJakartaSans(fontSize: 13, color: fgSecondary),
             textAlign: TextAlign.center,
             maxLines: 2,
           ),
@@ -574,17 +550,15 @@ class _Header extends StatelessWidget {
                     size: 17, color: AppColors.danger),
                 label: Text('Log out',
                     style: GoogleFonts.plusJakartaSans(
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.danger)),
+                        fontWeight: FontWeight.w600, color: AppColors.danger)),
                 style: OutlinedButton.styleFrom(
                   padding: const EdgeInsets.symmetric(vertical: 13),
                   side: BorderSide(
                       color: AppColors.danger.withValues(alpha: 0.55)),
-                  backgroundColor:
-                      AppColors.danger.withValues(alpha: 0.06),
+                  backgroundColor: AppColors.danger.withValues(alpha: 0.06),
                   shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(
-                          AppDimensions.radiusFull)),
+                      borderRadius:
+                          BorderRadius.circular(AppDimensions.radiusFull)),
                 ),
               ),
             ),
@@ -598,8 +572,7 @@ class _Header extends StatelessWidget {
                             width: 24,
                             height: 24,
                             child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: AppColors.primary),
+                                strokeWidth: 2, color: AppColors.primary),
                           ),
                         )
                       : FilledButton.icon(
@@ -636,8 +609,7 @@ class _Header extends StatelessWidget {
                   height: 42,
                   child: FilledButton(
                     onPressed: () => context.push(
-                      RouteNames.chatDetail
-                          .replaceFirst(':threadId', user.id),
+                      RouteNames.chatDetail.replaceFirst(':threadId', user.id),
                       extra: {
                         'peerName': user.displayName ?? user.email,
                         'peerPhotoUrl': user.photoUrl,
@@ -669,15 +641,13 @@ class _Header extends StatelessWidget {
     if (url != null && url.trim().isNotEmpty) {
       if (isLocalMediaPath(url)) {
         return Image.file(File(url),
-            fit: BoxFit.cover,
-            errorBuilder: (_, __, ___) => _initialsWidget());
+            fit: BoxFit.cover, errorBuilder: (_, __, ___) => _initialsWidget());
       }
       return CachedNetworkImage(
         imageUrl: url,
         fit: BoxFit.cover,
         errorWidget: (_, __, ___) => _initialsWidget(),
-        placeholder: (_, __) =>
-            Container(color: AppColors.primaryTint10),
+        placeholder: (_, __) => Container(color: AppColors.primaryTint10),
       );
     }
     return _initialsWidget();
@@ -704,14 +674,9 @@ class _Header extends StatelessWidget {
     return 'Student User';
   }
 
-  String _regNumber() {
-    if (user.profile?.regNumber != null) return user.profile!.regNumber!;
-    if (user.email.isNotEmpty) {
-      final prefix = user.email.split('@').first.toUpperCase();
-      final end = prefix.length > 8 ? 8 : prefix.length;
-      return 'MUST/${prefix.substring(0, end)}';
-    }
-    return 'MUST/STUDENT';
+  String? _regNumber() {
+    final regNumber = user.profile?.regNumber?.trim();
+    return regNumber == null || regNumber.isEmpty ? null : regNumber;
   }
 
   Future<void> _confirmLogout(BuildContext context) async {
@@ -731,8 +696,8 @@ class _Header extends StatelessWidget {
             onPressed: () => Navigator.pop(ctx, true),
             style: FilledButton.styleFrom(backgroundColor: AppColors.danger),
             child: Text('Log out',
-                style: GoogleFonts.plusJakartaSans(
-                    fontWeight: FontWeight.w700)),
+                style:
+                    GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w700)),
           ),
         ],
       ),
@@ -767,8 +732,7 @@ class _PortfolioLinks extends StatelessWidget {
       items.add(_LinkEntry(Icons.code_rounded, 'GitHub', links['github']!));
     }
     if (links.containsKey('linkedin')) {
-      items.add(
-          _LinkEntry(Icons.link_rounded, 'LinkedIn', links['linkedin']!));
+      items.add(_LinkEntry(Icons.link_rounded, 'LinkedIn', links['linkedin']!));
     }
     if (items.isEmpty) return const SizedBox.shrink();
 
@@ -863,8 +827,7 @@ class _StatsRow extends StatelessWidget {
           return Expanded(
             child: Container(
               margin: const EdgeInsets.symmetric(horizontal: 3),
-              padding:
-                  const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
+              padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
               decoration: BoxDecoration(
                 color: pillBg,
                 borderRadius: BorderRadius.circular(AppDimensions.radiusMd),
@@ -911,6 +874,13 @@ class _SkillsSection extends StatelessWidget {
     required this.fgPrimary,
   });
 
+  String _formatSkillLabel(String rawSkill) {
+    return rawSkill
+        .replaceAll(RegExp(r'[_]+'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+  }
+
   @override
   Widget build(BuildContext context) {
     final skills = user.profile?.skills ?? [];
@@ -947,8 +917,8 @@ class _SkillsSection extends StatelessWidget {
             runSpacing: 8,
             children: skills.map((skill) {
               return Container(
-                padding: const EdgeInsets.symmetric(
-                    horizontal: 12, vertical: 6),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                 decoration: BoxDecoration(
                   gradient: LinearGradient(
                     colors: [
@@ -956,12 +926,11 @@ class _SkillsSection extends StatelessWidget {
                       const Color(0xFF2563EB).withValues(alpha: 0.08),
                     ],
                   ),
-                  borderRadius:
-                      BorderRadius.circular(AppDimensions.radiusFull),
+                  borderRadius: BorderRadius.circular(AppDimensions.radiusFull),
                   border: Border.all(
                       color: AppColors.primary.withValues(alpha: 0.28)),
                 ),
-                child: Text(skill,
+                child: Text(_formatSkillLabel(skill),
                     style: GoogleFonts.plusJakartaSans(
                         fontSize: 12,
                         fontWeight: FontWeight.w600,
@@ -976,190 +945,293 @@ class _SkillsSection extends StatelessWidget {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 3-column projects grid
+// Events tab — loads profile events for the given user
 // ─────────────────────────────────────────────────────────────────────────────
 
-class _ProjectsGrid extends StatelessWidget {
-  final List<PostModel> posts;
-  final String emptyTitle;
-  final String emptySubtitle;
-  final bool preferVideoBadge;
+class _EventsTab extends StatefulWidget {
+  final String userId;
+  final int refreshToken;
   final bool isDark;
+  final Color fgPrimary;
+  final Color pillBg;
+  final Color pillBorder;
 
-  const _ProjectsGrid({
-    required this.posts,
-    required this.emptyTitle,
-    required this.emptySubtitle,
+  const _EventsTab({
+    required this.userId,
+    required this.refreshToken,
     required this.isDark,
-    this.preferVideoBadge = false,
+    required this.fgPrimary,
+    required this.pillBg,
+    required this.pillBorder,
   });
 
   @override
-  Widget build(BuildContext context) {
-    final fgPrimary = isDark ? Colors.white : const Color(0xFF0F172A);
-    final fgSecondary = isDark ? Colors.white60 : const Color(0xFF64748B);
+  State<_EventsTab> createState() => _EventsTabState();
+}
 
-    if (posts.isEmpty) {
-      return LayoutBuilder(
-        builder: (context, constraints) {
-          final compact = constraints.maxHeight < 220;
-          final content = Padding(
-            padding: EdgeInsets.all(compact ? 16 : 32),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Container(
-                  padding: EdgeInsets.all(compact ? 12 : 20),
-                  decoration: BoxDecoration(
-                    color: AppColors.primary.withValues(alpha: 0.10),
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(
-                    preferVideoBadge
-                        ? Icons.play_circle_outline_rounded
-                        : Icons.photo_library_outlined,
-                    size: compact ? 26 : 42,
-                    color: AppColors.primary,
-                  ),
-                ),
-                SizedBox(height: compact ? 8 : 14),
-                Text(
-                  emptyTitle,
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: compact ? 14 : 16,
-                    fontWeight: FontWeight.w700,
-                    color: fgPrimary,
-                  ),
-                  textAlign: TextAlign.center,
-                ),
-                SizedBox(height: compact ? 4 : 6),
-                Text(
-                  emptySubtitle,
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: compact ? 12 : 13,
-                    color: fgSecondary,
-                  ),
-                  textAlign: TextAlign.center,
-                ),
-              ],
-            ),
-          );
+class _EventsTabState extends State<_EventsTab>
+    with AutomaticKeepAliveClientMixin {
+  late Future<List<ProfileEventModel>> _future;
 
-          if (compact) {
-            return SingleChildScrollView(child: Center(child: content));
-          }
-          return Center(child: content);
-        },
-      );
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  void _load() {
+    _future = sl<ProfileEventDao>().getEventsForUser(widget.userId);
+  }
+
+  @override
+  void didUpdateWidget(covariant _EventsTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.userId != widget.userId ||
+        oldWidget.refreshToken != widget.refreshToken) {
+      setState(_load);
     }
+  }
 
-    return GridView.builder(
-      padding: const EdgeInsets.all(2),
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 3,
-        mainAxisSpacing: 2,
-        crossAxisSpacing: 2,
-      ),
-      itemCount: posts.length,
-      itemBuilder: (ctx, i) =>
-          _GridTile(post: posts[i], preferVideoBadge: preferVideoBadge),
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    final fgSecondary =
+        widget.isDark ? Colors.white60 : const Color(0xFF64748B);
+    final cardBg = widget.isDark
+        ? Colors.white.withValues(alpha: 0.05)
+        : Colors.white.withValues(alpha: 0.78);
+
+    return FutureBuilder<List<ProfileEventModel>>(
+      future: _future,
+      builder: (context, snap) {
+        if (snap.connectionState == ConnectionState.waiting) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        final events = snap.data ?? [];
+        if (events.isEmpty) {
+          return LayoutBuilder(
+            builder: (context, constraints) {
+              return SingleChildScrollView(
+                padding: const EdgeInsets.all(32),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                  child: Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(20),
+                          decoration: BoxDecoration(
+                            color: AppColors.primary.withValues(alpha: 0.10),
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(Icons.auto_stories_outlined,
+                              size: 42, color: AppColors.primary),
+                        ),
+                        const SizedBox(height: 14),
+                        Text('No events yet',
+                            style: GoogleFonts.plusJakartaSans(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                                color: widget.fgPrimary)),
+                        const SizedBox(height: 6),
+                        Text('Add story events from Edit Profile.',
+                            style: GoogleFonts.plusJakartaSans(
+                                fontSize: 13, color: fgSecondary),
+                            textAlign: TextAlign.center),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            },
+          );
+        }
+
+        return ListView.separated(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+          itemCount: events.length,
+          separatorBuilder: (_, __) => const SizedBox(height: 16),
+          itemBuilder: (context, i) => _EventCard(
+            event: events[i],
+            isDark: widget.isDark,
+            fgPrimary: widget.fgPrimary,
+            fgSecondary: fgSecondary,
+            cardBg: cardBg,
+            cardBorder: widget.pillBorder,
+          ),
+        );
+      },
     );
   }
 }
 
-class _GridTile extends StatelessWidget {
-  final PostModel post;
-  final bool preferVideoBadge;
-  const _GridTile({required this.post, this.preferVideoBadge = false});
+class _EventCard extends StatelessWidget {
+  final ProfileEventModel event;
+  final bool isDark;
+  final Color fgPrimary;
+  final Color fgSecondary;
+  final Color cardBg;
+  final Color cardBorder;
+
+  const _EventCard({
+    required this.event,
+    required this.isDark,
+    required this.fgPrimary,
+    required this.fgSecondary,
+    required this.cardBg,
+    required this.cardBorder,
+  });
 
   @override
   Widget build(BuildContext context) {
-    final previewUrl = _previewUrl(post);
-    return GestureDetector(
-      onTap: () => context.push('/project/${post.id}'),
-      child: Stack(
-        fit: StackFit.expand,
+    final dateStr = _formatDate(event.createdAt);
+
+    return Container(
+      decoration: BoxDecoration(
+        color: cardBg,
+        borderRadius: BorderRadius.circular(AppDimensions.radiusLg),
+        border: Border.all(color: cardBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (previewUrl != null)
-            isLocalMediaPath(previewUrl)
-                ? Image.file(File(previewUrl),
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, __, ___) => const _GridPlaceholder())
-                : CachedNetworkImage(
-                    imageUrl: previewUrl,
-                    fit: BoxFit.cover,
-                    errorWidget: (_, __, ___) => const _GridPlaceholder(),
-                    placeholder: (_, __) =>
-                        Container(color: AppColors.primaryTint10),
-                  )
-          else
-            _GridPlaceholder(
-                isVideo: preferVideoBadge ||
-                    post.mediaUrls.any(_isVideoUrl)),
-          if (post.mediaUrls.isEmpty)
-            Container(
-              color: AppColors.primaryTint10,
-              alignment: Alignment.center,
-              padding: const EdgeInsets.all(6),
-              child: Text(
-                post.title,
-                style: GoogleFonts.plusJakartaSans(
-                    fontSize: 9,
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.primary),
-                maxLines: 3,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.center,
-              ),
-            ),
-          if (preferVideoBadge)
-            Positioned(
-              right: 6,
-              bottom: 6,
-              child: Container(
-                padding: const EdgeInsets.all(4),
-                decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.60),
-                  borderRadius: BorderRadius.circular(99),
+          // Header
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
+            child: Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(7),
+                  decoration: BoxDecoration(
+                    color: AppColors.primary.withValues(alpha: 0.12),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(Icons.auto_stories_rounded,
+                      size: 16, color: AppColors.primary),
                 ),
-                child: const Icon(Icons.play_arrow_rounded,
-                    color: Colors.white, size: 14),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (event.title.isNotEmpty)
+                        Text(
+                          event.title,
+                          style: GoogleFonts.spaceGrotesk(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                              color: fgPrimary),
+                        ),
+                      Text(
+                        dateStr,
+                        style: GoogleFonts.plusJakartaSans(
+                            fontSize: 12, color: fgSecondary),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          // Description
+          if (event.description.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              child: Text(
+                event.description,
+                style: GoogleFonts.plusJakartaSans(
+                    fontSize: 14, color: fgPrimary, height: 1.55),
               ),
             ),
+
+          // Media gallery
+          if (event.mediaUrls.isNotEmpty) ...[
+            SizedBox(
+              height: 180,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                itemCount: event.mediaUrls.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 10),
+                itemBuilder: (context, i) {
+                  final url = event.mediaUrls[i];
+                  final isVideo = i < event.mediaTypes.length &&
+                      event.mediaTypes[i] == 'video';
+                  return ClipRRect(
+                    borderRadius: BorderRadius.circular(AppDimensions.radiusMd),
+                    child: isVideo
+                        ? _EventVideoThumb(url: url)
+                        : CachedNetworkImage(
+                            imageUrl: url,
+                            width: 240,
+                            height: 180,
+                            fit: BoxFit.cover,
+                            placeholder: (_, __) => Container(
+                                width: 240, color: AppColors.primaryTint10),
+                            errorWidget: (_, __, ___) => Container(
+                              width: 240,
+                              color: AppColors.primaryTint10,
+                              child: const Icon(Icons.broken_image_outlined,
+                                  color: AppColors.primary),
+                            ),
+                          ),
+                  );
+                },
+              ),
+            ),
+          ] else
+            const SizedBox(height: 4),
         ],
       ),
     );
   }
 
-  String? _previewUrl(PostModel post) {
-    if (!preferVideoBadge) {
-      return post.mediaUrls
-          .where((url) => !_isVideoUrl(url))
-          .cast<String?>()
-          .firstWhere((_) => true, orElse: () => null);
-    }
-    return null;
+  String _formatDate(DateTime dt) {
+    final months = [
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec'
+    ];
+    return '${months[dt.month - 1]} ${dt.day}, ${dt.year}';
   }
 }
 
-class _GridPlaceholder extends StatelessWidget {
-  final bool isVideo;
-  const _GridPlaceholder({this.isVideo = false});
+class _EventVideoThumb extends StatelessWidget {
+  final String url;
+  const _EventVideoThumb({required this.url});
 
   @override
-  Widget build(BuildContext context) => Container(
-        color: AppColors.primaryTint10,
-        child: Center(
-          child: Icon(
-            isVideo
-                ? Icons.play_circle_outline_rounded
-                : Icons.rocket_launch_rounded,
-            color: AppColors.primary,
-            size: 28,
-          ),
+  Widget build(BuildContext context) {
+    return Container(
+      width: 240,
+      height: 180,
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          colors: [Color(0xFF102A43), Color(0xFF2563EB)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
         ),
-      );
+      ),
+      child: const Center(
+        child: Icon(Icons.play_circle_filled_rounded,
+            size: 48, color: Colors.white),
+      ),
+    );
+  }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1184,9 +1256,8 @@ class _AboutTab extends StatelessWidget {
     final cardBg = isDark
         ? Colors.white.withValues(alpha: 0.06)
         : Colors.white.withValues(alpha: 0.72);
-    final cardBorder = isDark
-        ? Colors.white.withValues(alpha: 0.10)
-        : const Color(0xFFE2E8F0);
+    final cardBorder =
+        isDark ? Colors.white.withValues(alpha: 0.10) : const Color(0xFFE2E8F0);
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
@@ -1389,11 +1460,7 @@ class _DetailRow extends StatelessWidget {
           ),
         ),
         if (!isLast)
-          Divider(
-              height: 1,
-              color: dividerColor,
-              indent: 16,
-              endIndent: 16),
+          Divider(height: 1, color: dividerColor, indent: 16, endIndent: 16),
       ],
     );
   }

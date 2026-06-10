@@ -32,6 +32,7 @@ abstract final class RouteNames {
   static const String myProfile = '/profile/me';
   static const String profile = '/profile/:userId';
   static const String editProfile = '/profile/me/edit';
+  static const String studentAnalytics = '/analytics';
   static const String chat = '/chat/:threadId';
   static const String chatDetail = '/chat/:threadId';
   static const String createPost = '/create-post';
@@ -57,6 +58,8 @@ abstract final class RouteNames {
   // ── Lecturer Routes ───────────────────────────────────────────────────────
   static const String lecturerDashboard = '/lecturer';
   static const String lecturerApplicants = '/lecturer/applicants';
+  static const String lecturerOpportunityMatches =
+      '/lecturer/opportunity-matches';
   static const String lecturerRanking = '/lecturer/ranking';
   static const String lecturerSearch = '/lecturer/search';
   static const String lecturerLeaderboard = '/lecturer/leaderboard';
@@ -83,6 +86,7 @@ abstract final class RouteNames {
   static const String projectDetailName = 'projectDetail';
   static const String profileName = 'profile';
   static const String editProfileName = 'editProfile';
+  static const String studentAnalyticsName = 'studentAnalytics';
   static const String chatName = 'chat';
   static const String createPostName = 'createPost';
   static const String chatbotName = 'chatbot';
@@ -97,6 +101,8 @@ abstract final class RouteNames {
   // Lecturer named routes
   static const String lecturerDashboardName = 'lecturerDashboard';
   static const String lecturerApplicantsName = 'lecturerApplicants';
+  static const String lecturerOpportunityMatchesName =
+      'lecturerOpportunityMatches';
   static const String lecturerRankingName = 'lecturerRanking';
   static const String lecturerSearchName = 'lecturerSearch';
   static const String lecturerLeaderboardName = 'lecturerLeaderboard';
@@ -130,6 +136,7 @@ abstract final class Routes {
   static const String myProfile = RouteNames.myProfile;
   static const String profile = RouteNames.profile;
   static const String editProfile = RouteNames.editProfile;
+  static const String studentAnalytics = RouteNames.studentAnalytics;
   static const String chatDetail = RouteNames.chatDetail;
   static const String adminDashboard = RouteNames.adminDashboard;
   static const String adminModeration = RouteNames.adminModeration;
@@ -151,6 +158,8 @@ abstract final class Routes {
   // Lecturer
   static const String lecturerDashboard = RouteNames.lecturerDashboard;
   static const String lecturerApplicants = RouteNames.lecturerApplicants;
+  static const String lecturerOpportunityMatches =
+      RouteNames.lecturerOpportunityMatches;
   static const String lecturerRanking = RouteNames.lecturerRanking;
   static const String lecturerSearch = RouteNames.lecturerSearch;
   static const String lecturerLeaderboard = RouteNames.lecturerLeaderboard;

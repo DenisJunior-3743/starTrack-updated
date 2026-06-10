@@ -19,12 +19,13 @@ import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:timeago/timeago.dart' as timeago;
+import 'package:url_launcher/url_launcher.dart';
 import 'package:uuid/uuid.dart';
+import 'package:video_player/video_player.dart';
 import 'dart:async';
 import 'dart:io';
 
 import '../../../core/constants/app_colors.dart';
-import '../../../core/constants/app_dimensions.dart';
 import '../../../core/di/injection_container.dart';
 import '../../../core/router/route_guards.dart';
 import '../../../core/router/route_names.dart';
@@ -39,6 +40,9 @@ import '../../../data/models/post_model.dart';
 import '../../../data/models/user_model.dart';
 import '../../../data/remote/firestore_service.dart';
 import '../../../features/auth/bloc/auth_cubit.dart';
+import '../../../features/shared/screens/offline_video_player_screen.dart';
+
+String _displaySkillOrTag(String value) => value.replaceAll('_', ' ');
 
 class AuthorPortfolioScreen extends StatefulWidget {
   final String authorId;
@@ -67,8 +71,7 @@ class _AuthorPortfolioScreenState extends State<AuthorPortfolioScreen> {
   final _uuid = const Uuid();
 
   String? get _currentUserId =>
-      sl<AuthCubit>().currentUser?.id ??
-      FirebaseAuth.instance.currentUser?.uid;
+      sl<AuthCubit>().currentUser?.id ?? FirebaseAuth.instance.currentUser?.uid;
 
   String get _currentUserName =>
       sl<AuthCubit>().currentUser?.displayName ??
@@ -263,13 +266,52 @@ class _AuthorPortfolioScreenState extends State<AuthorPortfolioScreen> {
         if (mounted) {
           setState(() {
             _isFollowing = false;
-            _followersCount =
-                (_followersCount - 1).clamp(0, 1 << 30).toInt();
+            _followersCount = (_followersCount - 1).clamp(0, 1 << 30).toInt();
           });
         }
       }
     } finally {
       if (mounted) setState(() => _followLoading = false);
+    }
+  }
+
+  // ── Post media navigation ──────────────────────────────────────────────────
+
+  void _openPost(BuildContext context, PostModel post) {
+    final mediaUrl = post.mediaUrls.isNotEmpty
+        ? post.mediaUrls.first
+        : post.youtubeUrl?.trim();
+    if (mediaUrl == null) return;
+
+    final isVideo = _isPortfolioVideoUrl(mediaUrl);
+
+    if (isVideo) {
+      if (_isExternalPortfolioWebVideo(mediaUrl)) {
+        final uri = Uri.tryParse(mediaUrl);
+        if (uri != null) {
+          unawaited(launchUrl(uri, mode: LaunchMode.externalApplication));
+        }
+        return;
+      }
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => OfflineVideoPlayerScreen(
+            source: mediaUrl,
+            title: post.title,
+          ),
+        ),
+      );
+    } else {
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => _FullscreenImageView(
+            url: mediaUrl,
+            title: post.title,
+          ),
+        ),
+      );
     }
   }
 
@@ -279,101 +321,131 @@ class _AuthorPortfolioScreenState extends State<AuthorPortfolioScreen> {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
-      return Scaffold(
-        extendBodyBehindAppBar: true,
-        appBar: AppBar(
-          backgroundColor: isDark
-              ? const Color(0xFF0B1222).withValues(alpha: 0.92)
-              : const Color(0xFFF8FBFF).withValues(alpha: 0.92),
-          elevation: 0,
-          scrolledUnderElevation: 0,
-          surfaceTintColor: Colors.transparent,
-          leading: IconButton(
-            icon: const Icon(Icons.arrow_back_ios_new_rounded),
-            onPressed: () => context.pop(),
-          ),
-          title: _user != null
-              ? Text(
-                  _user!.displayName ?? 'Portfolio',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 20,
-                    letterSpacing: -0.3,
-                    color: isDark
-                        ? AppColors.textPrimaryDark
-                        : AppColors.textPrimaryLight,
-                  ),
-                )
-              : const SizedBox.shrink(),
-        ),
-        body: Container(
+    return Scaffold(
+      extendBodyBehindAppBar: true,
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        surfaceTintColor: Colors.transparent,
+        flexibleSpace: Container(
           decoration: BoxDecoration(
             gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
               colors: isDark
-                  ? const [Color(0xFF0B1222), Color(0xFF111D36)]
-                  : const [Color(0xFFF8FBFF), Color(0xFFECF3FF)],
+                  ? [
+                      const Color(0xFF0B1222).withValues(alpha: 0.94),
+                      const Color(0xFF061845).withValues(alpha: 0.94),
+                    ]
+                  : [
+                      const Color(0xFFEEF4FF).withValues(alpha: 0.97),
+                      const Color(0xFFE0EAFF).withValues(alpha: 0.97),
+                    ],
+            ),
+            border: Border(
+              bottom: BorderSide(
+                color: isDark
+                    ? Colors.white.withValues(alpha: 0.06)
+                    : AppColors.primary.withValues(alpha: 0.10),
+              ),
             ),
           ),
-          child: Stack(
-            children: [
-              const Positioned(
-                top: -80,
-                right: -70,
-                child: _GlowBlob(size: 220, color: Color(0x332563EB)),
-              ),
-              const Positioned(
-                bottom: -90,
-                left: -85,
-                child: _GlowBlob(size: 260, color: Color(0x221152D4)),
-              ),
-              _loading
-                  ? _buildSkeleton()
-                  : _error != null
-                      ? _buildError()
-                      : RefreshIndicator(
-                          onRefresh: _load,
-                          color: AppColors.primary,
-                          child: CustomScrollView(
-                            slivers: [
-                              SliverToBoxAdapter(
-                                child: SizedBox(
-                                  height: MediaQuery.of(context).padding.top +
-                                      kToolbarHeight +
-                                      8,
-                                ),
-                              ),
-                              SliverToBoxAdapter(
-                                  child: _buildProfileHeader(context, isDark)),
-                              const SliverToBoxAdapter(
-                                  child: SizedBox(height: 8)),
-                              _buildProjectsHeader(context),
-                              _posts.isEmpty
-                                  ? SliverToBoxAdapter(
-                                      child: _buildEmptyProjects(context))
-                                  : SliverList(
-                                      delegate: SliverChildBuilderDelegate(
-                                        (ctx, i) => _ProjectCard(
-                                          post: _posts[i],
-                                          onTap: () => context.push(
-                                            RouteNames.projectDetail
-                                                .replaceFirst(
-                                                    ':postId', _posts[i].id),
-                                          ),
-                                        ),
-                                        childCount: _posts.length,
-                                      ),
-                                    ),
-                              const SliverToBoxAdapter(
-                                  child: SizedBox(height: 96)),
-                            ],
-                          ),
-                        ),
-            ],
+        ),
+        leading: IconButton(
+          icon: Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              color: isDark
+                  ? Colors.white.withValues(alpha: 0.08)
+                  : AppColors.primary.withValues(alpha: 0.09),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(
+              Icons.arrow_back_ios_new_rounded,
+              size: 17,
+              color: isDark ? Colors.white : AppColors.primary,
+            ),
+          ),
+          onPressed: () => context.pop(),
+        ),
+        title: Text(
+          'Portfolio',
+          style: GoogleFonts.spaceGrotesk(
+            fontWeight: FontWeight.w700,
+            fontSize: 18,
+            letterSpacing: -0.3,
+            color:
+                isDark ? AppColors.textPrimaryDark : AppColors.textPrimaryLight,
           ),
         ),
-      );
+      ),
+      body: Container(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: isDark
+                ? const [Color(0xFF0B1222), Color(0xFF111D36)]
+                : const [Color(0xFFF8FBFF), Color(0xFFECF3FF)],
+          ),
+        ),
+        child: Stack(
+          children: [
+            const Positioned(
+              top: -80,
+              right: -70,
+              child: _GlowBlob(size: 220, color: Color(0x332563EB)),
+            ),
+            const Positioned(
+              bottom: -90,
+              left: -85,
+              child: _GlowBlob(size: 260, color: Color(0x221152D4)),
+            ),
+            _loading
+                ? _buildSkeleton()
+                : _error != null
+                    ? _buildError()
+                    : RefreshIndicator(
+                        onRefresh: _load,
+                        color: AppColors.primary,
+                        child: CustomScrollView(
+                          slivers: [
+                            SliverToBoxAdapter(
+                              child: SizedBox(
+                                height: MediaQuery.of(context).padding.top +
+                                    kToolbarHeight +
+                                    8,
+                              ),
+                            ),
+                            SliverToBoxAdapter(
+                                child: _buildProfileHeader(context, isDark)),
+                            const SliverToBoxAdapter(
+                                child: SizedBox(height: 8)),
+                            _buildProjectsHeader(context),
+                            _posts.isEmpty
+                                ? SliverToBoxAdapter(
+                                    child: _buildEmptyProjects(context))
+                                : SliverList(
+                                    delegate: SliverChildBuilderDelegate(
+                                      (ctx, i) => _ProjectCard(
+                                        post: _posts[i],
+                                        onTap: () =>
+                                            _openPost(context, _posts[i]),
+                                      ),
+                                      childCount: _posts.length,
+                                    ),
+                                  ),
+                            const SliverToBoxAdapter(
+                                child: SizedBox(height: 96)),
+                          ],
+                        ),
+                      ),
+          ],
+        ),
+      ),
+    );
   }
 
   // ── Profile Header ─────────────────────────────────────────────────────────
@@ -383,249 +455,297 @@ class _AuthorPortfolioScreenState extends State<AuthorPortfolioScreen> {
     final profile = user.profile;
     final isOwnProfile = _currentUserId == user.id;
 
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
-        child: Column(
-          children: [
-            // ── Gradient hero banner ─────────────────────────────────────────
-            Container(
-              padding: const EdgeInsets.all(20),
-              decoration: BoxDecoration(
-                gradient: const LinearGradient(
-                  colors: [Color(0xFF1152D4), Color(0xFF3B82F6)],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
+      child: Column(
+        children: [
+          // ── Gradient hero card ───────────────────────────────────────────
+          Container(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: isDark
+                    ? [const Color(0xFF0D1B3E), const Color(0xFF1A3366)]
+                    : [const Color(0xFF1152D4), const Color(0xFF3B82F6)],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              ),
+              borderRadius: BorderRadius.circular(20),
+              boxShadow: [
+                BoxShadow(
+                  color: const Color(0xFF1152D4)
+                      .withValues(alpha: isDark ? 0.5 : 0.38),
+                  blurRadius: 28,
+                  offset: const Offset(0, 8),
                 ),
-                borderRadius: BorderRadius.circular(AppDimensions.radiusLg),
-                boxShadow: [
-                  BoxShadow(
-                    color: const Color(0xFF1152D4).withValues(alpha: 0.35),
-                    blurRadius: 20,
-                    offset: const Offset(0, 6),
+              ],
+            ),
+            child: Column(
+              children: [
+                const SizedBox(height: 28),
+                // Avatar with layered glow ring
+                Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    Container(
+                      width: 110,
+                      height: 110,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        gradient: LinearGradient(
+                          colors: [
+                            Colors.white.withValues(alpha: 0.55),
+                            Colors.white.withValues(alpha: 0.15),
+                          ],
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                        ),
+                      ),
+                    ),
+                    Container(
+                      width: 102,
+                      height: 102,
+                      decoration: const BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: Colors.white,
+                      ),
+                      child: ClipOval(
+                          child: _Avatar(photoUrl: user.photoUrl, radius: 51)),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                // Name
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 24),
+                  child: Text(
+                    user.displayName ?? 'Unknown User',
+                    style: GoogleFonts.spaceGrotesk(
+                      fontSize: 22,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.white,
+                      letterSpacing: -0.4,
+                    ),
+                    textAlign: TextAlign.center,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                _RoleBadge(role: user.role),
+                if (profile?.programName != null ||
+                    profile?.faculty != null) ...[
+                  const SizedBox(height: 7),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 24),
+                    child: Text(
+                      [
+                        if (profile?.programName != null) profile!.programName!,
+                        if (profile?.faculty != null) profile!.faculty!,
+                      ].join(' • '),
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 12,
+                        color: Colors.white.withValues(alpha: 0.80),
+                        height: 1.4,
+                      ),
+                      textAlign: TextAlign.center,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
                 ],
-              ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Container(
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                          color: Colors.white.withValues(alpha: 0.5), width: 2),
+                if (profile?.yearOfStudy != null &&
+                    user.role == UserRole.student) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    'Year ${profile!.yearOfStudy}',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 12,
+                      color: Colors.white.withValues(alpha: 0.65),
                     ),
-                    child: _Avatar(photoUrl: user.photoUrl, radius: 32),
                   ),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                ],
+                const SizedBox(height: 18),
+                // Stats row inside card
+                Container(
+                  margin: const EdgeInsets.symmetric(horizontal: 16),
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(14),
+                    border:
+                        Border.all(color: Colors.white.withValues(alpha: 0.20)),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceAround,
+                    children: [
+                      _HeroStat(label: 'Posts', value: _postCount),
+                      _HeroStatDivider(),
+                      _HeroStat(label: 'Followers', value: _followersCount),
+                      _HeroStatDivider(),
+                      _HeroStat(label: 'Following', value: _followingCount),
+                      _HeroStatDivider(),
+                      _HeroStat(label: 'Collabs', value: _collabsCount),
+                    ],
+                  ),
+                ),
+                // Action buttons
+                if (!isOwnProfile) ...[
+                  const SizedBox(height: 14),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+                    child: Row(
                       children: [
-                        Text(
-                          user.displayName ?? 'Unknown User',
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 18,
-                            fontWeight: FontWeight.w800,
-                            color: Colors.white,
+                        Expanded(
+                          child: _FollowButton(
+                            isFollowing: _isFollowing,
+                            loading: _followLoading,
+                            onTap: _toggleFollow,
                           ),
                         ),
-                        const SizedBox(height: 5),
-                        _RoleBadge(role: user.role),
-                        if (profile?.programName != null ||
-                            profile?.faculty != null) ...[
-                          const SizedBox(height: 6),
-                          Text(
-                            [
-                              if (profile?.programName != null)
-                                profile!.programName!,
-                              if (profile?.faculty != null) profile!.faculty!,
-                            ].join(' • '),
-                            style: GoogleFonts.plusJakartaSans(
-                              fontSize: 12,
-                              color: Colors.white.withValues(alpha: 0.85),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: () => context.push(
+                              RouteNames.chatDetail
+                                  .replaceFirst(':threadId', widget.authorId),
+                              extra: {
+                                'peerName': user.displayName ?? '',
+                                'peerPhotoUrl': user.photoUrl,
+                                'isPeerLecturer':
+                                    user.role == UserRole.lecturer,
+                              },
                             ),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ],
-                        if (profile?.yearOfStudy != null &&
-                            user.role == UserRole.student) ...[
-                          const SizedBox(height: 2),
-                          Text(
-                            'Year ${profile!.yearOfStudy}',
-                            style: GoogleFonts.plusJakartaSans(
-                              fontSize: 12,
-                              color: Colors.white.withValues(alpha: 0.75),
+                            icon: const Icon(Icons.chat_bubble_outline_rounded,
+                                size: 16),
+                            label: Text(
+                              'Message',
+                              style: GoogleFonts.plusJakartaSans(
+                                  fontWeight: FontWeight.w700),
+                            ),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: Colors.white,
+                              side: BorderSide(
+                                  color: Colors.white.withValues(alpha: 0.55)),
+                              shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(12)),
+                              padding: const EdgeInsets.symmetric(vertical: 11),
                             ),
                           ),
-                        ],
+                        ),
                       ],
                     ),
                   ),
-                ],
-              ),
+                ] else
+                  const SizedBox(height: 20),
+              ],
             ),
+          ),
+          const SizedBox(height: 12),
 
-            const SizedBox(height: 12),
-
-            // ── Stats / bio / skills / actions card ──────────────────────────
+          // ── Bio card ────────────────────────────────────────────────────
+          if (profile?.bio != null && profile!.bio!.isNotEmpty) ...[
             Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
-                color: AppColors.surface(context),
-                borderRadius: BorderRadius.circular(AppDimensions.radiusLg),
-                border: Border.all(color: AppColors.border(context)),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.04),
-                    blurRadius: 12,
-                    offset: const Offset(0, 4),
-                  ),
-                ],
+                color: isDark
+                    ? Colors.white.withValues(alpha: 0.06)
+                    : Colors.white.withValues(alpha: 0.92),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: isDark
+                      ? Colors.white.withValues(alpha: 0.08)
+                      : const Color(0xFFE2E8F0),
+                ),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // ── Stats row ────────────────────────────────────────────
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceAround,
-                      children: [
-                        _StatChip(
-                          label: 'Posts',
-                          value: _postCount,
-                        ),
-                        _vDivider(),
-                        _StatChip(
-                          label: 'Followers',
-                          value: _followersCount,
-                        ),
-                        _vDivider(),
-                        _StatChip(
-                          label: 'Following',
-                          value: _followingCount,
-                        ),
-                        _vDivider(),
-                        _StatChip(
-                          label: 'Collabs',
-                          value: _collabsCount,
-                        ),
-                      ],
-                    ),
-                  ),
-
-                  // ── Bio ──────────────────────────────────────────────────
-                  if (profile?.bio != null && profile!.bio!.isNotEmpty) ...[
-                    Divider(
-                        height: 1,
-                        thickness: 1,
-                        color: AppColors.border(context)),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-                      child: Text(
-                        profile.bio!,
+                  Row(
+                    children: [
+                      const Icon(Icons.format_quote_rounded,
+                          size: 16, color: AppColors.primary),
+                      const SizedBox(width: 6),
+                      Text(
+                        'About',
                         style: GoogleFonts.plusJakartaSans(
-                          fontSize: 13.5,
-                          color: AppColors.textPrimary(context),
-                          height: 1.5,
-                        ),
-                        maxLines: 4,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ],
-
-                  // ── Skills ───────────────────────────────────────────────
-                  if (profile != null && profile.skills.isNotEmpty) ...[
-                    Divider(
-                        height: 1,
-                        thickness: 1,
-                        color: AppColors.border(context)),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-                      child: Text(
-                        'SKILLS',
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 11,
+                          fontSize: 12,
                           fontWeight: FontWeight.w700,
                           color: AppColors.primary,
-                          letterSpacing: 0.6,
+                          letterSpacing: 0.5,
                         ),
                       ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    profile.bio!,
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 13.5,
+                      color: isDark ? Colors.white70 : const Color(0xFF374151),
+                      height: 1.55,
                     ),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-                      child: Wrap(
-                        spacing: 6,
-                        runSpacing: 4,
-                        children: profile.skills
-                            .take(12)
-                            .map((s) => _SkillChip(label: s))
-                            .toList(),
-                      ),
-                    ),
-                  ],
-
-                  // ── Action buttons ───────────────────────────────────────
-                  if (!isOwnProfile) ...[
-                    Divider(
-                        height: 1,
-                        thickness: 1,
-                        color: AppColors.border(context)),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: _FollowButton(
-                              isFollowing: _isFollowing,
-                              loading: _followLoading,
-                              onTap: _toggleFollow,
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: OutlinedButton.icon(
-                              onPressed: () => context.push(
-                                RouteNames.chatDetail.replaceFirst(
-                                    ':threadId', widget.authorId),
-                                extra: {
-                                  'peerName': user.displayName ?? '',
-                                  'peerPhotoUrl': user.photoUrl,
-                                  'isPeerLecturer':
-                                      user.role == UserRole.lecturer,
-                                },
-                              ),
-                              icon: const Icon(
-                                  Icons.chat_bubble_outline_rounded,
-                                  size: 16),
-                              label: Text(
-                                'Message',
-                                style: GoogleFonts.plusJakartaSans(
-                                    fontWeight: FontWeight.w600),
-                              ),
-                              style: OutlinedButton.styleFrom(
-                                foregroundColor: AppColors.primary,
-                                side:
-                                    const BorderSide(color: AppColors.primary),
-                                shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(
-                                        AppDimensions.radiusLg)),
-                                padding:
-                                    const EdgeInsets.symmetric(vertical: 10),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
+                    maxLines: 4,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ],
               ),
             ),
+            const SizedBox(height: 10),
           ],
-        ),
-      );
+
+          // ── Skills card ─────────────────────────────────────────────────
+          if (profile != null && profile.skills.isNotEmpty) ...[
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: isDark
+                    ? Colors.white.withValues(alpha: 0.06)
+                    : Colors.white.withValues(alpha: 0.92),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: isDark
+                      ? Colors.white.withValues(alpha: 0.08)
+                      : const Color(0xFFE2E8F0),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.bolt_rounded,
+                          size: 16, color: AppColors.primary),
+                      const SizedBox(width: 6),
+                      Text(
+                        'Skills',
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.primary,
+                          letterSpacing: 0.5,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: profile.skills
+                        .take(12)
+                        .map((s) => _SkillChip(label: _displaySkillOrTag(s)))
+                        .toList(),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 10),
+          ],
+        ],
+      ),
+    );
   }
 
   // ── Projects section header ────────────────────────────────────────────────
@@ -639,16 +759,15 @@ class _AuthorPortfolioScreenState extends State<AuthorPortfolioScreen> {
             Text(
               'Projects',
               style: GoogleFonts.plusJakartaSans(
-                 fontSize: 13,
-                 fontWeight: FontWeight.w700,
-                 color: AppColors.primary,
-                 letterSpacing: 0.5,
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: AppColors.primary,
+                letterSpacing: 0.5,
               ),
             ),
             const SizedBox(width: 8),
             Container(
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
               decoration: BoxDecoration(
                 color: AppColors.primaryTint10,
                 borderRadius: BorderRadius.circular(20),
@@ -739,7 +858,7 @@ class _AuthorPortfolioScreenState extends State<AuthorPortfolioScreen> {
                 _load();
               },
               style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.primary,
+                backgroundColor: AppColors.mustGreen,
                 shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(10)),
               ),
@@ -751,12 +870,6 @@ class _AuthorPortfolioScreenState extends State<AuthorPortfolioScreen> {
       ),
     );
   }
-
-  Widget _vDivider() => Container(
-        width: 1,
-        height: 28,
-      color: AppColors.border(context),
-      );
 }
 
 class _LocalPortfolioStats {
@@ -773,6 +886,53 @@ class _LocalPortfolioStats {
   });
 }
 
+class _HeroStat extends StatelessWidget {
+  final String label;
+  final int value;
+  const _HeroStat({required this.label, required this.value});
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          _fmt(value),
+          style: GoogleFonts.spaceGrotesk(
+            fontSize: 18,
+            fontWeight: FontWeight.w700,
+            color: Colors.white,
+          ),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          label,
+          style: GoogleFonts.plusJakartaSans(
+            fontSize: 11,
+            color: Colors.white.withValues(alpha: 0.72),
+            fontWeight: FontWeight.w500,
+          ),
+        ),
+      ],
+    );
+  }
+
+  String _fmt(int n) {
+    if (n >= 1000000) return '${(n / 1000000).toStringAsFixed(1)}M';
+    if (n >= 1000) return '${(n / 1000).toStringAsFixed(1)}K';
+    return '$n';
+  }
+}
+
+class _HeroStatDivider extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => Container(
+        width: 1,
+        height: 28,
+        color: Colors.white.withValues(alpha: 0.22),
+      );
+}
+
 // ── Project Card ──────────────────────────────────────────────────────────────
 
 class _ProjectCard extends StatelessWidget {
@@ -783,92 +943,181 @@ class _ProjectCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final surface = isDark ? AppColors.surfaceDark : AppColors.surfaceLight;
-    final border = isDark ? AppColors.borderDark : AppColors.borderLight;
-
-    final thumbUrl = post.mediaUrls.isNotEmpty ? post.mediaUrls.first : null;
+    final thumbUrl = post.mediaUrls.isNotEmpty
+        ? post.mediaUrls.first
+        : post.youtubeUrl?.trim();
     final isOpportunity = post.type == 'opportunity';
+    final isVideo = thumbUrl != null && _isPortfolioVideoUrl(thumbUrl);
 
     return GestureDetector(
       onTap: onTap,
       child: Container(
         margin: const EdgeInsets.fromLTRB(16, 0, 16, 14),
         decoration: BoxDecoration(
-          color: surface,
-          borderRadius: BorderRadius.circular(AppDimensions.radiusLg),
-          border: Border.all(color: border),
+          color: isDark
+              ? Colors.white.withValues(alpha: 0.06)
+              : Colors.white.withValues(alpha: 0.92),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: isDark
+                ? Colors.white.withValues(alpha: 0.08)
+                : const Color(0xFFE2E8F0),
+          ),
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withValues(alpha: isDark ? 0.2 : 0.06),
+              color: Colors.black.withValues(alpha: isDark ? 0.20 : 0.06),
               blurRadius: 16,
-              offset: const Offset(0, 6),
+              offset: const Offset(0, 4),
             ),
           ],
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Accent strip for visual hierarchy
-            Container(
-              height: 4,
-              decoration: const BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [Color(0xFF1152D4), Color(0xFF3B82F6)],
-                ),
-                borderRadius: BorderRadius.vertical(
-                  top: Radius.circular(AppDimensions.radiusLg),
-                ),
-              ),
-            ),
-
-            // ── Thumbnail ────────────────────────────────────────────────────
+            // ── Media header ───────────────────────────────────────────────
             if (thumbUrl != null)
+              Stack(
+                children: [
+                  ClipRRect(
+                    borderRadius:
+                        const BorderRadius.vertical(top: Radius.circular(16)),
+                    child: _buildThumbnail(thumbUrl, isVideo: isVideo),
+                  ),
+                  // Gradient scrim top + bottom
+                  Positioned.fill(
+                    child: ClipRRect(
+                      borderRadius:
+                          const BorderRadius.vertical(top: Radius.circular(16)),
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              Colors.black.withValues(alpha: 0.22),
+                              Colors.transparent,
+                              Colors.black.withValues(alpha: 0.42),
+                            ],
+                            stops: const [0.0, 0.4, 1.0],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  // Badge + time overlaid on image
+                  Positioned(
+                    top: 10,
+                    left: 10,
+                    right: 10,
+                    child: Row(
+                      children: [
+                        _TypeBadge(
+                            isOpportunity: isOpportunity,
+                            category: post.category),
+                        const Spacer(),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.45),
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(Icons.access_time_rounded,
+                                  size: 11, color: Colors.white70),
+                              const SizedBox(width: 3),
+                              Text(
+                                timeago.format(post.createdAt,
+                                    locale: 'en_short'),
+                                style: GoogleFonts.plusJakartaSans(
+                                  fontSize: 11,
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (isVideo)
+                    Positioned.fill(
+                      child: Center(
+                        child: Container(
+                          width: 52,
+                          height: 52,
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.55),
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                                color: Colors.white.withValues(alpha: 0.7),
+                                width: 1.5),
+                          ),
+                          child: const Icon(Icons.play_arrow_rounded,
+                              color: Colors.white, size: 30),
+                        ),
+                      ),
+                    ),
+                ],
+              )
+            else
+              // No media — compact gradient header
               ClipRRect(
-                borderRadius: const BorderRadius.vertical(
-                    top: Radius.circular(0)),
-                child: _buildThumbnail(thumbUrl),
+                borderRadius:
+                    const BorderRadius.vertical(top: Radius.circular(16)),
+                child: Container(
+                  height: 70,
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      colors: isOpportunity
+                          ? [const Color(0xFF16A34A), const Color(0xFF4ADE80)]
+                          : [const Color(0xFF1152D4), const Color(0xFF60A5FA)],
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                    ),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _TypeBadge(
+                            isOpportunity: isOpportunity,
+                            category: post.category),
+                        const Spacer(),
+                        Text(
+                          timeago.format(post.createdAt, locale: 'en_short'),
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 11,
+                            color: Colors.white.withValues(alpha: 0.80),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               ),
 
+            // ── Content ────────────────────────────────────────────────────
             Padding(
-              padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // ── Type badge + time ───────────────────────────────────
-                  Row(
-                    children: [
-                      _TypeBadge(
-                          isOpportunity: isOpportunity,
-                          category: post.category),
-                      const Spacer(),
-                      Icon(Icons.access_time_rounded,
-                          size: 12,
-                          color: AppColors.textSecondary(context)),
-                      const SizedBox(width: 3),
-                      Text(
-                        timeago.format(post.createdAt, locale: 'en_short'),
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 11,
-                          color: AppColors.textSecondary(context),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-
-                  // ── Title ──────────────────────────────────────────────
                   Text(
                     post.title,
                     style: GoogleFonts.plusJakartaSans(
                       fontSize: 15,
                       fontWeight: FontWeight.w700,
                       color: AppColors.textPrimary(context),
+                      height: 1.3,
                     ),
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                   ),
-
-                  // ── Description ────────────────────────────────────────
                   if (post.description != null &&
                       post.description!.isNotEmpty) ...[
                     const SizedBox(height: 6),
@@ -879,27 +1128,40 @@ class _ProjectCard extends StatelessWidget {
                         color: AppColors.textSecondary(context),
                         height: 1.45,
                       ),
-                      maxLines: 3,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                     ),
                   ],
-
-                  // ── Skills used ────────────────────────────────────────
                   if (post.skillsUsed.isNotEmpty) ...[
-                    const SizedBox(height: 8),
+                    const SizedBox(height: 10),
                     Wrap(
                       spacing: 5,
                       runSpacing: 4,
                       children: post.skillsUsed
-                          .take(6)
-                          .map((s) => _SkillChip(label: s, small: true))
+                          .take(5)
+                          .map((s) => _SkillChip(
+                              label: _displaySkillOrTag(s), small: true))
                           .toList(),
                     ),
                   ],
-
-                  // ── Stats row ──────────────────────────────────────────
                   const SizedBox(height: 12),
-                  _StatsRow(post: post),
+                  // Stats tray
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: isDark
+                          ? Colors.white.withValues(alpha: 0.05)
+                          : const Color(0xFFF4F7FF),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: isDark
+                            ? Colors.white.withValues(alpha: 0.06)
+                            : const Color(0xFFE8EEFF),
+                      ),
+                    ),
+                    child: _StatsRow(post: post),
+                  ),
                 ],
               ),
             ),
@@ -909,18 +1171,17 @@ class _ProjectCard extends StatelessWidget {
     );
   }
 
-  Widget _buildThumbnail(String url) {
-    // local paths start with / or contain a drive letter on Windows
-    final isLocal = url.startsWith('/') ||
-        url.startsWith('file://') ||
-        RegExp(r'^[A-Za-z]:[\\\/]').hasMatch(url);
+  Widget _buildThumbnail(String url, {required bool isVideo}) {
+    if (isVideo) {
+      return _PortfolioVideoThumbnail(source: url);
+    }
 
-    if (isLocal) {
+    if (isLocalMediaPath(url)) {
       return SizedBox(
         height: 180,
         width: double.infinity,
         child: Image.file(
-          File(url),
+          File(_portfolioFilePath(url)),
           height: 180,
           width: double.infinity,
           fit: BoxFit.cover,
@@ -943,9 +1204,189 @@ class _ProjectCard extends StatelessWidget {
         height: 180,
         width: double.infinity,
         color: AppColors.primaryTint10,
-        child: const Icon(Icons.image_rounded,
-            size: 40, color: AppColors.primary),
+        child:
+            const Icon(Icons.image_rounded, size: 40, color: AppColors.primary),
       );
+}
+
+class _PortfolioVideoThumbnail extends StatefulWidget {
+  const _PortfolioVideoThumbnail({required this.source});
+
+  final String source;
+
+  @override
+  State<_PortfolioVideoThumbnail> createState() =>
+      _PortfolioVideoThumbnailState();
+}
+
+class _PortfolioVideoThumbnailState extends State<_PortfolioVideoThumbnail> {
+  VideoPlayerController? _controller;
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _prepare();
+  }
+
+  @override
+  void didUpdateWidget(covariant _PortfolioVideoThumbnail oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.source != widget.source) {
+      _controller?.dispose();
+      _controller = null;
+      _loading = true;
+      _prepare();
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller?.dispose();
+    super.dispose();
+  }
+
+  Future<void> _prepare() async {
+    if (_isExternalPortfolioWebVideo(widget.source)) {
+      if (mounted) setState(() => _loading = false);
+      return;
+    }
+
+    try {
+      final source = widget.source;
+      final controller = isLocalMediaPath(source)
+          ? VideoPlayerController.file(File(_portfolioFilePath(source)))
+          : VideoPlayerController.networkUrl(Uri.parse(source));
+      await controller.initialize();
+      await controller.setVolume(0);
+      await controller.seekTo(Duration.zero);
+      if (!mounted) {
+        await controller.dispose();
+        return;
+      }
+      setState(() {
+        _controller = controller;
+        _loading = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = _controller;
+    final webPoster = _webVideoPosterUrl(widget.source);
+    final hasPoster = webPoster != null && webPoster.isNotEmpty;
+
+    return SizedBox(
+      height: 180,
+      width: double.infinity,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (controller != null && controller.value.isInitialized)
+            FittedBox(
+              fit: BoxFit.cover,
+              child: SizedBox(
+                width: controller.value.size.width,
+                height: controller.value.size.height,
+                child: VideoPlayer(controller),
+              ),
+            )
+          else if (hasPoster)
+            Image.network(
+              webPoster,
+              fit: BoxFit.cover,
+              errorBuilder: (_, __, ___) =>
+                  _videoPosterFallback(loading: _loading),
+            )
+          else
+            _videoPosterFallback(loading: _loading),
+          DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  Colors.black.withValues(alpha: 0.05),
+                  Colors.black.withValues(alpha: 0.10),
+                  Colors.black.withValues(alpha: 0.46),
+                ],
+              ),
+            ),
+          ),
+          Center(
+            child: Container(
+              width: 58,
+              height: 58,
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: 0.56),
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: Colors.white.withValues(alpha: 0.75),
+                  width: 1.5,
+                ),
+              ),
+              child: const Icon(
+                Icons.play_arrow_rounded,
+                color: Colors.white,
+                size: 34,
+              ),
+            ),
+          ),
+          Positioned(
+            right: 12,
+            bottom: 12,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: 0.58),
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.movie_rounded,
+                      size: 13, color: Colors.white),
+                  const SizedBox(width: 5),
+                  Text(
+                    'Video',
+                    style: GoogleFonts.plusJakartaSans(
+                      color: Colors.white,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _videoPosterFallback({required bool loading}) {
+    return Container(
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          colors: [Color(0xFF0F172A), Color(0xFF1D4ED8)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+      ),
+      child: Center(
+        child: loading
+            ? const CircularProgressIndicator(color: Colors.white)
+            : Icon(
+                Icons.video_library_rounded,
+                size: 44,
+                color: Colors.white.withValues(alpha: 0.82),
+              ),
+      ),
+    );
+  }
 }
 
 // ── Stats Row ─────────────────────────────────────────────────────────────────
@@ -1056,9 +1497,17 @@ class _RoleBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (label, fg, bg) = switch (role) {
-      UserRole.lecturer => ('Lecturer', AppColors.roleLecturer, AppColors.roleLecturerBg),
+      UserRole.lecturer => (
+          'Lecturer',
+          AppColors.roleLecturer,
+          AppColors.roleLecturerBg
+        ),
       UserRole.admin => ('Admin', AppColors.roleAdmin, AppColors.roleAdminBg),
-      UserRole.superAdmin => ('Super Admin', AppColors.roleSuperAdmin, AppColors.roleSuperAdminBg),
+      UserRole.superAdmin => (
+          'Super Admin',
+          AppColors.roleSuperAdmin,
+          AppColors.roleSuperAdminBg
+        ),
       _ => ('Student', AppColors.roleStudent, AppColors.roleStudentBg),
     };
 
@@ -1077,41 +1526,6 @@ class _RoleBadge extends StatelessWidget {
         ),
       ),
     );
-  }
-}
-
-class _StatChip extends StatelessWidget {
-  final String label;
-  final int value;
-  const _StatChip({required this.label, required this.value});
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      children: [
-        Text(
-          _fmt(value),
-          style: GoogleFonts.plusJakartaSans(
-            fontSize: 16,
-            fontWeight: FontWeight.w800,
-            color: AppColors.textPrimary(context),
-          ),
-        ),
-        Text(
-          label,
-          style: GoogleFonts.plusJakartaSans(
-            fontSize: 11,
-            color: AppColors.textSecondary(context),
-          ),
-        ),
-      ],
-    );
-  }
-
-  String _fmt(int n) {
-    if (n >= 1000000) return '${(n / 1000000).toStringAsFixed(1)}M';
-    if (n >= 1000) return '${(n / 1000).toStringAsFixed(1)}K';
-    return '$n';
   }
 }
 
@@ -1151,9 +1565,12 @@ class _TypeBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     final label = isOpportunity
         ? 'Opportunity'
-        : (category?.isNotEmpty == true ? category! : 'Project');
+        : (category?.isNotEmpty == true
+            ? _displaySkillOrTag(category!)
+            : 'Project');
     final color = isOpportunity ? AppColors.mustGreen : AppColors.primary;
-    final bg = isOpportunity ? AppColors.mustGreenLight : AppColors.primaryTint10;
+    final bg =
+        isOpportunity ? AppColors.mustGreenLight : AppColors.primaryTint10;
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -1178,9 +1595,7 @@ class _FollowButton extends StatelessWidget {
   final bool loading;
   final VoidCallback onTap;
   const _FollowButton(
-      {required this.isFollowing,
-      required this.loading,
-      required this.onTap});
+      {required this.isFollowing, required this.loading, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
@@ -1205,18 +1620,131 @@ class _FollowButton extends StatelessWidget {
       ),
       style: ElevatedButton.styleFrom(
         backgroundColor:
-            isFollowing ? AppColors.primaryTint10 : AppColors.primary,
-        foregroundColor: isFollowing ? AppColors.primary : Colors.white,
+            isFollowing ? Colors.white.withValues(alpha: 0.15) : Colors.white,
+        foregroundColor: isFollowing ? Colors.white : AppColors.primary,
         elevation: 0,
         shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(AppDimensions.radiusLg)),
-        padding: const EdgeInsets.symmetric(vertical: 10),
+          borderRadius: BorderRadius.circular(12),
+          side: isFollowing
+              ? BorderSide(color: Colors.white.withValues(alpha: 0.45))
+              : BorderSide.none,
+        ),
+        padding: const EdgeInsets.symmetric(vertical: 11),
+      ),
+    );
+  }
+}
+
+// ── Fullscreen image viewer ───────────────────────────────────────────────────
+class _FullscreenImageView extends StatelessWidget {
+  final String url;
+  final String? title;
+
+  const _FullscreenImageView({required this.url, this.title});
+
+  @override
+  Widget build(BuildContext context) {
+    final image = isLocalMediaPath(url)
+        ? Image.file(
+            File(_portfolioFilePath(url)),
+            fit: BoxFit.contain,
+            errorBuilder: (_, __, ___) => const Icon(
+              Icons.broken_image_outlined,
+              color: Colors.white54,
+              size: 64,
+            ),
+          )
+        : Image.network(
+            url,
+            fit: BoxFit.contain,
+            loadingBuilder: (_, child, progress) => progress == null
+                ? child
+                : const Center(
+                    child: CircularProgressIndicator(color: Colors.white)),
+            errorBuilder: (_, __, ___) => const Icon(
+              Icons.broken_image_outlined,
+              color: Colors.white54,
+              size: 64,
+            ),
+          );
+
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        backgroundColor: Colors.black,
+        foregroundColor: Colors.white,
+        elevation: 0,
+        title: title != null && title!.isNotEmpty
+            ? Text(
+                title!,
+                style: GoogleFonts.spaceGrotesk(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.white,
+                ),
+              )
+            : null,
+      ),
+      body: Center(
+        child: InteractiveViewer(
+          minScale: 0.5,
+          maxScale: 4.0,
+          child: image,
+        ),
       ),
     );
   }
 }
 
 // ── Glow Blob ────────────────────────────────────────────────────────────────
+String _portfolioFilePath(String source) {
+  return source.startsWith('file://') ? Uri.parse(source).toFilePath() : source;
+}
+
+bool _isPortfolioVideoUrl(String url) {
+  return isVideoMediaPath(url) || _isExternalPortfolioWebVideo(url);
+}
+
+bool _isExternalPortfolioWebVideo(String url) {
+  final lower = url.toLowerCase();
+  return lower.contains('youtube.com') ||
+      lower.contains('youtu.be') ||
+      lower.contains('vimeo.com');
+}
+
+String? _webVideoPosterUrl(String url) {
+  final youtubeId = _youtubeVideoId(url);
+  if (youtubeId != null && youtubeId.isNotEmpty) {
+    return 'https://img.youtube.com/vi/$youtubeId/hqdefault.jpg';
+  }
+  return null;
+}
+
+String? _youtubeVideoId(String url) {
+  final uri = Uri.tryParse(url);
+  if (uri == null) return null;
+
+  final host = uri.host.toLowerCase();
+  if (host.contains('youtu.be')) {
+    final id = uri.pathSegments.isNotEmpty ? uri.pathSegments.first : '';
+    return id.isEmpty ? null : id;
+  }
+  if (host.contains('youtube.com')) {
+    final byQuery = uri.queryParameters['v'];
+    if (byQuery != null && byQuery.isNotEmpty) return byQuery;
+    final segments = uri.pathSegments;
+    final embedIndex = segments.indexOf('embed');
+    if (embedIndex >= 0 && embedIndex + 1 < segments.length) {
+      return segments[embedIndex + 1];
+    }
+    final shortsIndex = segments.indexOf('shorts');
+    if (shortsIndex >= 0 && shortsIndex + 1 < segments.length) {
+      return segments[shortsIndex + 1];
+    }
+  }
+  return null;
+}
+
 class _GlowBlob extends StatelessWidget {
   final double size;
   final Color color;

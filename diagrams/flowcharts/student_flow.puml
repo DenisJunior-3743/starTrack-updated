@@ -1,0 +1,52 @@
+@startuml MUST_StarTrack_StudentFlow
+!theme plain
+skinparam shadowing false
+skinparam defaultFontName Segoe UI
+skinparam linetype ortho
+
+title Flowchart - Student Journey
+
+start
+:Start MUST StarTrack app;
+if (Signed in?) then (Yes)
+  :Load role-aware home feed;
+else (No)
+  :Continue as guest\n(or go to login/register);
+endif
+
+:Browse feed and discover;
+if (Wants to publish project/opportunity?) then (Yes)
+  :Create post;
+  :Save locally in SQLite;
+  :Add job to sync queue;
+else (No)
+  :Continue browsing feed;
+endif
+
+if (Wants collaboration?) then (Yes)
+  :Search peers by skills/faculty;
+  :Send collaboration request;
+  :Create or join group;
+else (No)
+  :Skip to opportunities;
+endif
+
+if (Wants opportunity?) then (Yes)
+  :Open opportunity detail;
+  :Apply to opportunity;
+else (No)
+  :Skip to messaging;
+endif
+
+:Send/receive messages;
+:View notifications;
+
+if (Network available?) then (Yes)
+  :Sync queue to Firestore;
+  :Pull latest cloud updates;
+else (No)
+  :Continue offline with local cache;
+endif
+
+stop
+@enduml

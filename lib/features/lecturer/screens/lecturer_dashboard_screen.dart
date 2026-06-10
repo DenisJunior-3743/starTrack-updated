@@ -1,4 +1,4 @@
-﻿// lib/features/lecturer/screens/lecturer_dashboard_screen.dart
+// lib/features/lecturer/screens/lecturer_dashboard_screen.dart
 //
 // MUST StarTrack â€” Lecturer Dashboard
 //
@@ -21,14 +21,10 @@ import '../../../data/local/dao/sync_queue_dao.dart';
 import '../../../data/models/post_model.dart';
 import '../../../data/remote/sync_service.dart';
 import '../../auth/bloc/auth_cubit.dart';
-import '../../shared/widgets/settings_drawer.dart';
 import '../bloc/lecturer_cubit.dart';
 
 const Color _lecturerCardBlue = AppColors.primary;
-const Color _lecturerCardBlueDeep = AppColors.institutionalBlue;
 const Color _lecturerButtonGreen = AppColors.mustGreen;
-// ignore: unused_element
-const Color _lecturerTextOnCard = Colors.white;
 
 class LecturerDashboardScreen extends StatefulWidget {
   const LecturerDashboardScreen({super.key});
@@ -62,6 +58,10 @@ class _LecturerDashboardScreenState extends State<LecturerDashboardScreen> {
     }
   }
 
+  void _openSkillMatches(PostModel opportunity) {
+    context.push(RouteNames.lecturerOpportunityMatches, extra: opportunity);
+  }
+
   Future<void> _deleteOpportunity(PostModel post) async {
     final confirmed = await showDialog<bool>(
           context: context,
@@ -76,7 +76,8 @@ class _LecturerDashboardScreenState extends State<LecturerDashboardScreen> {
                 child: const Text('Cancel'),
               ),
               FilledButton(
-                style: FilledButton.styleFrom(backgroundColor: AppColors.danger),
+                style:
+                    FilledButton.styleFrom(backgroundColor: AppColors.danger),
                 onPressed: () => Navigator.of(ctx).pop(true),
                 child: const Text('Delete'),
               ),
@@ -89,11 +90,22 @@ class _LecturerDashboardScreenState extends State<LecturerDashboardScreen> {
       return;
     }
 
+    final requester = sl<AuthCubit>().currentUser;
+    final requesterId = requester?.id ?? post.authorId;
     await sl<SyncQueueDao>().enqueue(
-      operation: 'delete',
+      operation: 'request_delete',
       entity: 'posts',
       entityId: post.id,
-      payload: {'post_id': post.id},
+      payload: {
+        'request_id': 'delete_request_${post.id}_$requesterId',
+        'post_id': post.id,
+        'requester_id': requesterId,
+        'reporter_id': requesterId,
+        'requester_name': requester?.displayName,
+        'post_title': post.title,
+        'author_id': post.authorId,
+        'reason': 'Author deletion request',
+      },
     );
     await sl<PostDao>().deletePost(post.id);
     await sl<SyncService>().processPendingSync();
@@ -104,7 +116,9 @@ class _LecturerDashboardScreenState extends State<LecturerDashboardScreen> {
 
     _loadData();
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Opportunity deleted.')),
+      const SnackBar(
+        content: Text('Opportunity removed locally and sent to admin.'),
+      ),
     );
   }
 
@@ -292,6 +306,7 @@ class _LecturerDashboardScreenState extends State<LecturerDashboardScreen> {
                           opportunity: opportunity,
                           onEdit: () => _editOpportunity(opportunity),
                           onArchive: () => _archiveOpportunity(opportunity),
+                          onFindPotential: () => _openSkillMatches(opportunity),
                           onRestore: () async {
                             Navigator.of(sheetContext).pop();
                             await _unarchiveOpportunity(opportunity);
@@ -315,7 +330,6 @@ class _LecturerDashboardScreenState extends State<LecturerDashboardScreen> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return Scaffold(
-      endDrawer: const SettingsDrawer(),
       backgroundColor:
           isDark ? AppColors.backgroundDark : const Color(0xFFF0F4FF),
       appBar: AppBar(
@@ -350,19 +364,6 @@ class _LecturerDashboardScreenState extends State<LecturerDashboardScreen> {
           ],
         ),
         centerTitle: false,
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.refresh_rounded),
-            onPressed: _loadData,
-          ),
-          Builder(
-            builder: (ctx) => IconButton(
-              icon: const Icon(Icons.menu_rounded),
-              tooltip: 'Settings',
-              onPressed: () => Scaffold.of(ctx).openEndDrawer(),
-            ),
-          ),
-        ],
       ),
       body: BlocBuilder<LecturerCubit, LecturerState>(
         builder: (context, state) {
@@ -376,7 +377,8 @@ class _LecturerDashboardScreenState extends State<LecturerDashboardScreen> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Icon(Icons.error_outline, size: 48, color: Colors.grey),
+                    const Icon(Icons.error_outline,
+                        size: 48, color: Colors.grey),
                     const SizedBox(height: 12),
                     Text(state.message, textAlign: TextAlign.center),
                     const SizedBox(height: 16),
@@ -400,7 +402,9 @@ class _LecturerDashboardScreenState extends State<LecturerDashboardScreen> {
               onArchiveOpportunity: _archiveOpportunity,
               onRestoreOpportunity: _unarchiveOpportunity,
               onDeleteOpportunity: _deleteOpportunity,
-              onShowArchived: (archived) => _showArchivedOpportunities(archived),
+              onFindPotential: _openSkillMatches,
+              onShowArchived: (archived) =>
+                  _showArchivedOpportunities(archived),
             );
           }
           return const SizedBox.shrink();
@@ -418,6 +422,7 @@ class _DashboardBody extends StatelessWidget {
   final Future<void> Function(PostModel post) onArchiveOpportunity;
   final Future<void> Function(PostModel post) onRestoreOpportunity;
   final Future<void> Function(PostModel post) onDeleteOpportunity;
+  final void Function(PostModel post) onFindPotential;
   final Future<void> Function(List<PostModel> archived) onShowArchived;
 
   const _DashboardBody({
@@ -426,8 +431,90 @@ class _DashboardBody extends StatelessWidget {
     required this.onArchiveOpportunity,
     required this.onRestoreOpportunity,
     required this.onDeleteOpportunity,
+    required this.onFindPotential,
     required this.onShowArchived,
   });
+
+  Future<void> _chooseOpportunityForMatches(
+    BuildContext context,
+    List<PostModel> opportunities,
+  ) async {
+    final selectable = opportunities.where((opp) => !opp.isArchived).toList();
+    if (selectable.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('No active opportunities to match yet.')),
+      );
+      return;
+    }
+
+    if (selectable.length == 1) {
+      onFindPotential(selectable.first);
+      return;
+    }
+
+    final selected = await showModalBottomSheet<PostModel>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) {
+        final isDark = Theme.of(sheetContext).brightness == Brightness.dark;
+        return SafeArea(
+          child: ListView.separated(
+            shrinkWrap: true,
+            padding: const EdgeInsets.fromLTRB(16, 6, 16, 18),
+            itemCount: selectable.length + 1,
+            separatorBuilder: (_, __) => const SizedBox(height: 8),
+            itemBuilder: (context, index) {
+              if (index == 0) {
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Text(
+                    'Choose opportunity',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                      color: isDark
+                          ? AppColors.textPrimaryDark
+                          : AppColors.textPrimaryLight,
+                    ),
+                  ),
+                );
+              }
+              final opportunity = selectable[index - 1];
+              return Material(
+                color: isDark ? AppColors.surfaceDark : Colors.white,
+                borderRadius: BorderRadius.circular(AppDimensions.radiusMd),
+                child: ListTile(
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(AppDimensions.radiusMd),
+                    side: BorderSide(
+                      color: _lecturerCardBlue.withValues(
+                        alpha: isDark ? 0.28 : 0.14,
+                      ),
+                    ),
+                  ),
+                  leading: const Icon(Icons.manage_search_rounded),
+                  title: Text(
+                    opportunity.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  subtitle: Text(
+                    '${opportunity.skillsUsed.length} required skill${opportunity.skillsUsed.length == 1 ? '' : 's'}',
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => Navigator.of(sheetContext).pop(opportunity),
+                ),
+              );
+            },
+          ),
+        );
+      },
+    );
+
+    if (selected != null) {
+      onFindPotential(selected);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -441,9 +528,7 @@ class _DashboardBody extends StatelessWidget {
       onRefresh: () async {
         final authState = context.read<AuthCubit>().state;
         if (authState is AuthAuthenticated) {
-          await context
-              .read<LecturerCubit>()
-              .loadDashboard(authState.user.id);
+          await context.read<LecturerCubit>().loadDashboard(authState.user.id);
         }
       },
       child: CustomScrollView(
@@ -453,24 +538,38 @@ class _DashboardBody extends StatelessWidget {
           SliverToBoxAdapter(
             child: Container(
               margin: const EdgeInsets.fromLTRB(16, 20, 16, 0),
-              padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
               decoration: BoxDecoration(
                 gradient: const LinearGradient(
                   begin: Alignment.topLeft,
                   end: Alignment.bottomRight,
-                  colors: [_lecturerCardBlueDeep, _lecturerCardBlue],
+                  colors: [Color(0xFF0C1835), Color(0xFF1B3A8A)],
                 ),
                 borderRadius: BorderRadius.circular(AppDimensions.radiusLg),
                 boxShadow: [
                   BoxShadow(
-                    color: _lecturerCardBlue.withValues(alpha: 0.30),
-                    blurRadius: 28,
-                    offset: const Offset(0, 8),
+                    color: const Color(0xFF0C1835).withValues(alpha: 0.30),
+                    blurRadius: 14,
+                    offset: const Offset(0, 4),
                   ),
                 ],
               ),
               child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
+                  Container(
+                    padding: const EdgeInsets.all(11),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.10),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: const Icon(
+                      Icons.school_rounded,
+                      color: Colors.white,
+                      size: 24,
+                    ),
+                  ),
+                  const SizedBox(width: 14),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -478,56 +577,62 @@ class _DashboardBody extends StatelessWidget {
                         Text(
                           'LECTURER PORTAL',
                           style: GoogleFonts.plusJakartaSans(
-                            fontSize: 10,
+                            fontSize: 9,
                             fontWeight: FontWeight.w700,
-                            color: Colors.white60,
-                            letterSpacing: 1.4,
+                            color: Colors.white.withValues(alpha: 0.55),
+                            letterSpacing: 1.5,
                           ),
                         ),
-                        const SizedBox(height: 4),
+                        const SizedBox(height: 3),
                         Text(
                           'Dashboard Overview',
-                          style: GoogleFonts.sora(
-                            fontSize: 20,
+                          style: GoogleFonts.spaceGrotesk(
+                            fontSize: 18,
                             fontWeight: FontWeight.w800,
                             color: Colors.white,
                             letterSpacing: -0.3,
                           ),
                         ),
-                        const SizedBox(height: 10),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 6,
-                          children: [
-                            _HeroBadge(
-                              icon: Icons.campaign_rounded,
-                              label: '${state.activeOpportunities} Active',
-                              color: _lecturerButtonGreen,
-                            ),
-                            _HeroBadge(
-                              icon: Icons.people_rounded,
-                              label: '${state.totalApplicants} Applicants',
-                              color: Colors.white.withValues(alpha: 0.18),
-                            ),
-                          ],
+                        const SizedBox(height: 6),
+                        Text(
+                          '${state.activeOpportunities} active · ${state.totalApplicants} applicants',
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                            color: Colors.white.withValues(alpha: 0.65),
+                          ),
                         ),
                       ],
                     ),
                   ),
-                  const SizedBox(width: 12),
+                  const SizedBox(width: 8),
                   Container(
-                    padding: const EdgeInsets.all(16),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 11, vertical: 8),
                     decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(
-                        color: Colors.white.withValues(alpha: 0.2),
-                      ),
+                      color: _lecturerButtonGreen.withValues(alpha: 0.85),
+                      borderRadius: BorderRadius.circular(10),
                     ),
-                    child: const Icon(
-                      Icons.school_rounded,
-                      color: Colors.white,
-                      size: 32,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          '${state.activeOpportunities}',
+                          style: GoogleFonts.spaceGrotesk(
+                            fontSize: 20,
+                            fontWeight: FontWeight.w800,
+                            color: Colors.white,
+                          ),
+                        ),
+                        Text(
+                          'Active',
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 9,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.white.withValues(alpha: 0.85),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ],
@@ -547,6 +652,10 @@ class _DashboardBody extends StatelessWidget {
                       icon: Icons.campaign_rounded,
                       color: AppColors.success,
                       isDark: isDark,
+                      onTap: () => _chooseOpportunityForMatches(
+                        context,
+                        activeOpportunities,
+                      ),
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -557,6 +666,10 @@ class _DashboardBody extends StatelessWidget {
                       icon: Icons.people_rounded,
                       color: AppColors.primary,
                       isDark: isDark,
+                      onTap: () => _chooseOpportunityForMatches(
+                        context,
+                        activeOpportunities,
+                      ),
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -567,6 +680,10 @@ class _DashboardBody extends StatelessWidget {
                       icon: Icons.schedule_rounded,
                       color: AppColors.warning,
                       isDark: isDark,
+                      onTap: () => _chooseOpportunityForMatches(
+                        context,
+                        activeOpportunities,
+                      ),
                     ),
                   ),
                 ],
@@ -582,234 +699,23 @@ class _DashboardBody extends StatelessWidget {
                 children: [
                   Expanded(
                     child: _ActionTile(
-                      icon: Icons.search_rounded,
-                      label: 'Search Students',
-                      onTap: () =>
-                          context.push(RouteNames.lecturerSearch),
+                      icon: Icons.fact_check_rounded,
+                      label: 'Rank Students',
+                      accentColor: _lecturerButtonGreen,
+                      onTap: () => context.push(RouteNames.lecturerSearch),
                     ),
                   ),
                   const SizedBox(width: 10),
                   Expanded(
                     child: _ActionTile(
                       icon: Icons.leaderboard_rounded,
-                      label: 'Rankings',
-                      onTap: () =>
-                          context.push(RouteNames.lecturerRanking),
+                      label: 'View Rankings',
+                      accentColor: _lecturerCardBlue,
+                      onTap: () => context.push(RouteNames.lecturerRanking),
                     ),
                   ),
                 ],
               ),
-            ),
-          ),
-
-          // Recent group projects visibility for lecturers
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 18, 16, 8),
-              child: Container(
-                padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-                decoration: BoxDecoration(
-                  color: isDark ? AppColors.surfaceDark : Colors.white,
-                  borderRadius: BorderRadius.circular(AppDimensions.radiusMd),
-                  border: Border.all(
-                    color: _lecturerCardBlue.withValues(alpha: isDark ? 0.30 : 0.14),
-                  ),
-                ),
-                child: Row(
-                  children: [
-                    Container(
-                      width: 4,
-                      height: 24,
-                      decoration: BoxDecoration(
-                        color: _lecturerCardBlue,
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Recent Group Projects',
-                            style: GoogleFonts.sora(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w800,
-                              color: isDark
-                                  ? AppColors.textPrimaryDark
-                                  : AppColors.textPrimaryLight,
-                              letterSpacing: -0.2,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            'Latest collaborative work published on StarTrack.',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: GoogleFonts.plusJakartaSans(
-                              fontSize: 11,
-                              color: isDark
-                                  ? AppColors.textSecondaryDark
-                                  : AppColors.textSecondaryLight,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-          SliverToBoxAdapter(
-            child: FutureBuilder<List<PostModel>>(
-              future: sl<PostDao>().getRecentGroupProjects(limit: 6),
-              builder: (context, snapshot) {
-                final posts = snapshot.data ?? const <PostModel>[];
-                if (snapshot.connectionState == ConnectionState.waiting) {
-                  return const Padding(
-                    padding: EdgeInsets.all(16),
-                    child: Center(child: CircularProgressIndicator()),
-                  );
-                }
-                if (posts.isEmpty) {
-                  return Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                    child: Container(
-                      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-                      decoration: BoxDecoration(
-                        color: isDark ? AppColors.surfaceDark : Colors.white,
-                        borderRadius:
-                            BorderRadius.circular(AppDimensions.radiusMd),
-                        border: Border.all(
-                          color: _lecturerCardBlue.withValues(
-                            alpha: isDark ? 0.30 : 0.12,
-                          ),
-                        ),
-                      ),
-                      child: Text(
-                        'No group projects published yet.',
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 12,
-                          color: isDark
-                              ? AppColors.textSecondaryDark
-                              : AppColors.textSecondaryLight,
-                        ),
-                      ),
-                    ),
-                  );
-                }
-                return SizedBox(
-                  height: 146,
-                  child: ListView.separated(
-                    scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                    itemCount: posts.length,
-                    separatorBuilder: (_, __) => const SizedBox(width: 10),
-                    itemBuilder: (context, index) {
-                      final post = posts[index];
-                      return GestureDetector(
-                        onTap: () => context.push(
-                          RouteNames.projectDetail.replaceFirst(':postId', post.id),
-                        ),
-                        child: Container(
-                          width: 264,
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: isDark
-                                ? AppColors.surfaceDark
-                                : Colors.white,
-                            borderRadius: BorderRadius.circular(AppDimensions.radiusMd),
-                            border: Border.all(
-                              color: isDark
-                                  ? AppColors.primary.withValues(alpha: 0.26)
-                                  : AppColors.primary.withValues(alpha: 0.14),
-                            ),
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.black.withValues(alpha: isDark ? 0.22 : 0.06),
-                                blurRadius: 10,
-                                offset: const Offset(0, 4),
-                              ),
-                            ],
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 8,
-                                      vertical: 3,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: _lecturerCardBlue.withValues(
-                                        alpha: isDark ? 0.22 : 0.12,
-                                      ),
-                                      borderRadius: BorderRadius.circular(999),
-                                    ),
-                                    child: Text(
-                                      'GROUP',
-                                      style: GoogleFonts.plusJakartaSans(
-                                        fontSize: 9,
-                                        fontWeight: FontWeight.w700,
-                                        color: isDark
-                                            ? Colors.white
-                                            : AppColors.primary,
-                                        letterSpacing: 0.6,
-                                      ),
-                                    ),
-                                  ),
-                                  const Spacer(),
-                                  Flexible(
-                                    child: Text(
-                                      post.groupName ?? 'Group Project',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      textAlign: TextAlign.right,
-                                      style: GoogleFonts.plusJakartaSans(
-                                        fontSize: 10,
-                                        fontWeight: FontWeight.w600,
-                                        color: isDark
-                                            ? Colors.white70
-                                            : AppColors.textSecondaryLight,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 8),
-                              Text(
-                                post.title,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: GoogleFonts.sora(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w700,
-                                  color: isDark
-                                      ? AppColors.textPrimaryDark
-                                      : AppColors.textPrimaryLight,
-                                ),
-                              ),
-                              const Spacer(),
-                              Text(
-                                'By ${post.authorName ?? 'Unknown'}',
-                                style: GoogleFonts.plusJakartaSans(
-                                  fontSize: 11,
-                                  color: isDark
-                                      ? Colors.white60
-                                      : AppColors.textSecondaryLight,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                );
-              },
             ),
           ),
 
@@ -823,7 +729,8 @@ class _DashboardBody extends StatelessWidget {
                   color: isDark ? AppColors.surfaceDark : Colors.white,
                   borderRadius: BorderRadius.circular(AppDimensions.radiusMd),
                   border: Border.all(
-                    color: _lecturerCardBlue.withValues(alpha: isDark ? 0.30 : 0.14),
+                    color: _lecturerCardBlue.withValues(
+                        alpha: isDark ? 0.30 : 0.14),
                   ),
                 ),
                 child: Row(
@@ -880,7 +787,8 @@ class _DashboardBody extends StatelessWidget {
                       child: Align(
                         alignment: Alignment.centerRight,
                         child: OutlinedButton.icon(
-                          onPressed: () => onShowArchived(archivedOpportunities),
+                          onPressed: () =>
+                              onShowArchived(archivedOpportunities),
                           icon: const Icon(Icons.unarchive_outlined, size: 18),
                           label: Text(
                             'Archived${archivedOpportunities.isNotEmpty ? ' (${archivedOpportunities.length})' : ''}',
@@ -897,7 +805,8 @@ class _DashboardBody extends StatelessWidget {
                             foregroundColor:
                                 isDark ? Colors.white : AppColors.mustGreenDark,
                             side: BorderSide(
-                              color: _lecturerButtonGreen.withValues(alpha: 0.35),
+                              color:
+                                  _lecturerButtonGreen.withValues(alpha: 0.35),
                             ),
                             minimumSize: const Size(0, 40),
                             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -928,7 +837,8 @@ class _DashboardBody extends StatelessWidget {
                   children: [
                     Icon(Icons.campaign_outlined,
                         size: 56,
-                        color: AppColors.textSecondaryLight.withValues(alpha: 0.5)),
+                        color: AppColors.textSecondaryLight
+                            .withValues(alpha: 0.5)),
                     const SizedBox(height: 12),
                     Text(
                       'No opportunities posted yet',
@@ -961,6 +871,7 @@ class _DashboardBody extends StatelessWidget {
                       onEdit: () => onEditOpportunity(opp),
                       onArchive: () => onArchiveOpportunity(opp),
                       onRestore: null,
+                      onFindPotential: () => onFindPotential(opp),
                       onDelete: () => onDeleteOpportunity(opp),
                     );
                   },
@@ -994,46 +905,6 @@ class _DashboardBody extends StatelessWidget {
 
 // â”€â”€ Stat card â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
-// ── Hero badge ────────────────────────────────────────────────────────────────
-
-class _HeroBadge extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final Color color;
-
-  const _HeroBadge({
-    required this.icon,
-    required this.label,
-    required this.color,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-      decoration: BoxDecoration(
-        color: color,
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 12, color: Colors.white),
-          const SizedBox(width: 5),
-          Text(
-            label,
-            style: GoogleFonts.plusJakartaSans(
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-              color: Colors.white,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 // ── Stat card ─────────────────────────────────────────────────────────────────
 
 class _StatCard extends StatelessWidget {
@@ -1042,6 +913,7 @@ class _StatCard extends StatelessWidget {
   final IconData icon;
   final Color color;
   final bool isDark;
+  final VoidCallback? onTap;
 
   const _StatCard({
     required this.label,
@@ -1049,54 +921,82 @@ class _StatCard extends StatelessWidget {
     required this.icon,
     required this.color,
     required this.isDark,
+    this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    final valueColor = isDark
-        ? AppColors.textPrimaryDark
-        : AppColors.textPrimaryLight;
-    final labelColor = isDark
-        ? AppColors.textSecondaryDark
-        : AppColors.textSecondaryLight;
+    final valueColor =
+        isDark ? AppColors.textPrimaryDark : AppColors.textPrimaryLight;
+    final labelColor =
+        isDark ? AppColors.textSecondaryDark : AppColors.textSecondaryLight;
 
-    return Container(
-      padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 12),
-      decoration: BoxDecoration(
-        color: isDark ? AppColors.surfaceDark : Colors.white,
+    return Material(
+      color: isDark ? AppColors.surfaceDark : Colors.white,
+      borderRadius: BorderRadius.circular(AppDimensions.radiusMd),
+      child: InkWell(
+        onTap: onTap,
         borderRadius: BorderRadius.circular(AppDimensions.radiusMd),
-        border: Border.all(
-          color: color.withValues(alpha: isDark ? 0.36 : 0.24),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(12, 12, 10, 12),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(AppDimensions.radiusMd),
+            border: Border.all(
+              color: color.withValues(alpha: isDark ? 0.32 : 0.22),
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: isDark ? 0.18 : 0.04),
+                blurRadius: 8,
+                offset: const Offset(0, 3),
+              ),
+            ],
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(7),
+                    decoration: BoxDecoration(
+                      color: color.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Icon(icon, color: color, size: 15),
+                  ),
+                  if (onTap != null)
+                    Icon(
+                      Icons.arrow_forward_ios_rounded,
+                      size: 10,
+                      color: color.withValues(alpha: 0.45),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Text(
+                value,
+                style: GoogleFonts.spaceGrotesk(
+                  fontSize: 24,
+                  fontWeight: FontWeight.w800,
+                  color: valueColor,
+                  height: 1.0,
+                ),
+              ),
+              const SizedBox(height: 3),
+              Text(
+                label,
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w500,
+                  color: labelColor,
+                ),
+              ),
+            ],
+          ),
         ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: isDark ? 0.20 : 0.05),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: Column(
-        children: [
-          Icon(icon, color: color, size: 24),
-          const SizedBox(height: 8),
-          Text(
-            value,
-            style: GoogleFonts.sora(
-              fontSize: 22,
-              fontWeight: FontWeight.w800,
-              color: valueColor,
-            ),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            label,
-            style: GoogleFonts.plusJakartaSans(
-              fontSize: 11,
-              color: labelColor,
-            ),
-          ),
-        ],
       ),
     );
   }
@@ -1108,19 +1008,21 @@ class _ActionTile extends StatelessWidget {
   final IconData icon;
   final String label;
   final VoidCallback onTap;
+  final Color? accentColor;
 
   const _ActionTile({
     required this.icon,
     required this.label,
     required this.onTap,
+    this.accentColor,
   });
 
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final fgPrimary = isDark
-        ? AppColors.textPrimaryDark
-        : AppColors.textPrimaryLight;
+    final accent = accentColor ?? _lecturerCardBlue;
+    final fgPrimary =
+        isDark ? AppColors.textPrimaryDark : AppColors.textPrimaryLight;
 
     return Material(
       color: isDark ? AppColors.surfaceDark : Colors.white,
@@ -1129,33 +1031,45 @@ class _ActionTile extends StatelessWidget {
         onTap: onTap,
         borderRadius: BorderRadius.circular(AppDimensions.radiusMd),
         child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 12),
+          padding: const EdgeInsets.symmetric(vertical: 13, horizontal: 14),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(AppDimensions.radiusMd),
             border: Border.all(
-              color: _lecturerCardBlue.withValues(alpha: isDark ? 0.30 : 0.18),
+              color: accent.withValues(alpha: isDark ? 0.28 : 0.16),
             ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: isDark ? 0.12 : 0.03),
+                blurRadius: 6,
+                offset: const Offset(0, 2),
+              ),
+            ],
           ),
           child: Row(
             children: [
-              Icon(icon, size: 20, color: _lecturerCardBlue),
+              Container(
+                padding: const EdgeInsets.all(7),
+                decoration: BoxDecoration(
+                  color: accent.withValues(alpha: 0.10),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Icon(icon, size: 16, color: accent),
+              ),
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
                   label,
-                  style: GoogleFonts.sora(
+                  style: GoogleFonts.plusJakartaSans(
                     fontSize: 13,
-                    fontWeight: FontWeight.w600,
+                    fontWeight: FontWeight.w700,
                     color: fgPrimary,
                   ),
                 ),
               ),
               Icon(
-                Icons.arrow_forward_ios,
-                size: 14,
-                color: isDark
-                    ? Colors.white70
-                    : AppColors.textSecondaryLight,
+                Icons.chevron_right_rounded,
+                size: 18,
+                color: accent.withValues(alpha: 0.5),
               ),
             ],
           ),
@@ -1165,13 +1079,46 @@ class _ActionTile extends StatelessWidget {
   }
 }
 
-// â”€â”€ Opportunity tile â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+class _OpportunityMetaLabel extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final Color color;
+
+  const _OpportunityMetaLabel({
+    required this.icon,
+    required this.label,
+    required this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 12, color: color),
+        const SizedBox(width: 3),
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 88),
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: GoogleFonts.plusJakartaSans(fontSize: 11, color: color),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// ── Opportunity tile (ExpansionTile) ──────────────────────────────────────────
 
 class _OpportunityTile extends StatelessWidget {
   final PostModel opportunity;
   final VoidCallback onEdit;
   final VoidCallback onArchive;
   final VoidCallback? onRestore;
+  final VoidCallback onFindPotential;
   final VoidCallback onDelete;
 
   const _OpportunityTile({
@@ -1179,255 +1126,9 @@ class _OpportunityTile extends StatelessWidget {
     required this.onEdit,
     required this.onArchive,
     required this.onRestore,
+    required this.onFindPotential,
     required this.onDelete,
   });
-
-  @override
-  Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final fgPrimary = isDark
-      ? AppColors.textPrimaryDark
-      : AppColors.textPrimaryLight;
-    final fgSecondary = isDark
-      ? AppColors.textSecondaryDark
-      : AppColors.textSecondaryLight;
-
-    final isArchived = opportunity.isArchived;
-    final isExpired = opportunity.opportunityDeadline != null &&
-        opportunity.opportunityDeadline!.isBefore(DateTime.now());
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
-      child: Material(
-        color: isDark ? AppColors.surfaceDark : Colors.white,
-        borderRadius: BorderRadius.circular(AppDimensions.radiusMd),
-        child: InkWell(
-          onTap: () {
-            context.push(
-              RouteNames.lecturerApplicants,
-              extra: opportunity,
-            );
-          },
-          borderRadius: BorderRadius.circular(AppDimensions.radiusMd),
-          child: Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(AppDimensions.radiusMd),
-              border: Border.all(
-                color: _lecturerCardBlue.withValues(alpha: isDark ? 0.30 : 0.16),
-              ),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // Title row
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        opportunity.title,
-                        style: GoogleFonts.sora(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w700,
-                          color: fgPrimary,
-                        ),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 8, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: isArchived
-                            ? AppColors.warning.withValues(alpha: 0.12)
-                            : isExpired
-                            ? AppColors.warning.withValues(alpha: 0.12)
-                            : AppColors.success.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: Text(
-                        isArchived ? 'Archived' : (isExpired ? 'Expired' : 'Active'),
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ),
-                    PopupMenuButton<String>(
-                      icon: Icon(
-                        Icons.more_vert_rounded,
-                        size: 20,
-                        color: fgSecondary,
-                      ),
-                      onSelected: (value) {
-                        if (value == 'edit') {
-                          onEdit();
-                          return;
-                        }
-                        if (value == 'delete') {
-                          onDelete();
-                          return;
-                        }
-                        if (value == 'restore') {
-                          onRestore?.call();
-                          return;
-                        }
-                        if (value == 'archive') {
-                          onArchive();
-                        }
-                      },
-                      itemBuilder: (ctx) => [
-                        const PopupMenuItem<String>(
-                          value: 'edit',
-                          child: ListTile(
-                            dense: true,
-                            contentPadding: EdgeInsets.zero,
-                            leading: Icon(Icons.edit_outlined),
-                            title: Text('Edit'),
-                          ),
-                        ),
-                        if (isArchived)
-                          const PopupMenuItem<String>(
-                            value: 'restore',
-                            child: ListTile(
-                              dense: true,
-                              contentPadding: EdgeInsets.zero,
-                              leading: Icon(Icons.unarchive_outlined),
-                              title: Text('Unarchive'),
-                            ),
-                          )
-                        else
-                          const PopupMenuItem<String>(
-                            value: 'archive',
-                            child: ListTile(
-                              dense: true,
-                              contentPadding: EdgeInsets.zero,
-                              leading: Icon(Icons.archive_outlined),
-                              title: Text('Archive'),
-                            ),
-                          ),
-                        const PopupMenuItem<String>(
-                          value: 'delete',
-                          child: ListTile(
-                            dense: true,
-                            contentPadding: EdgeInsets.zero,
-                            leading: Icon(
-                              Icons.delete_outline_rounded,
-                              color: AppColors.danger,
-                            ),
-                            title: Text(
-                              'Delete',
-                              style: TextStyle(color: AppColors.danger),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-
-                const SizedBox(height: 8),
-
-                // Meta row
-                Row(
-                  children: [
-                    const Icon(Icons.people_outline,
-                        size: 15, color: AppColors.textSecondaryLight),
-                    const SizedBox(width: 4),
-                    Text(
-                      '${opportunity.joinCount} applicant${opportunity.joinCount == 1 ? '' : 's'}',
-                      style: GoogleFonts.plusJakartaSans(
-                        fontSize: 12,
-                        color: fgSecondary,
-                      ),
-                    ),
-                    if (opportunity.areaOfExpertise != null) ...[
-                      const SizedBox(width: 12),
-                      const Icon(Icons.work_outline,
-                          size: 15, color: AppColors.textSecondaryLight),
-                      const SizedBox(width: 4),
-                      Expanded(
-                        child: Text(
-                          opportunity.areaOfExpertise!,
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 12,
-                            color: fgSecondary,
-                          ),
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    ],
-                    if (opportunity.opportunityDeadline != null) ...[
-                      const Spacer(),
-                      const Icon(Icons.schedule,
-                          size: 14, color: AppColors.textHintLight),
-                      const SizedBox(width: 3),
-                      Text(
-                        _formatDeadline(opportunity.opportunityDeadline!),
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 11,
-                          color: fgSecondary,
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-
-                // Skills row
-                if (opportunity.skillsUsed.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 4,
-                    children: opportunity.skillsUsed
-                        .take(4)
-                        .map(
-                          (s) => Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 8, vertical: 3),
-                            decoration: BoxDecoration(
-                              color: _lecturerCardBlue.withValues(alpha: isDark ? 0.20 : 0.10),
-                              borderRadius: BorderRadius.circular(20),
-                            ),
-                            child: Text(
-                              s,
-                              style: GoogleFonts.plusJakartaSans(
-                                fontSize: 11,
-                                color: fgPrimary,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                        )
-                        .toList(),
-                  ),
-                ],
-                if (isArchived && onRestore != null) ...[
-                  const SizedBox(height: 12),
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: OutlinedButton.icon(
-                      onPressed: onRestore,
-                      icon: const Icon(Icons.unarchive_outlined, size: 18),
-                      label: const Text('Unarchive'),
-                      style: OutlinedButton.styleFrom(
-                        backgroundColor: _lecturerButtonGreen,
-                        foregroundColor: Colors.white,
-                        side: BorderSide.none,
-                      ),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
 
   String _formatDeadline(DateTime d) {
     final diff = d.difference(DateTime.now());
@@ -1437,5 +1138,322 @@ class _OpportunityTile extends StatelessWidget {
     if (diff.inHours > 0) return '${diff.inHours}h left';
     return 'Soon';
   }
-}
 
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final fgPrimary =
+        isDark ? AppColors.textPrimaryDark : AppColors.textPrimaryLight;
+    final fgSecondary =
+        isDark ? AppColors.textSecondaryDark : AppColors.textSecondaryLight;
+
+    final isArchived = opportunity.isArchived;
+    final isExpired = opportunity.opportunityDeadline != null &&
+        opportunity.opportunityDeadline!.isBefore(DateTime.now());
+
+    final statusColor =
+        isArchived || isExpired ? AppColors.warning : AppColors.success;
+    final statusLabel =
+        isArchived ? 'Archived' : (isExpired ? 'Expired' : 'Active');
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
+      child: Container(
+        decoration: BoxDecoration(
+          color: isDark ? AppColors.surfaceDark : Colors.white,
+          borderRadius: BorderRadius.circular(AppDimensions.radiusMd),
+          border: Border.all(
+            color: _lecturerCardBlue.withValues(alpha: isDark ? 0.30 : 0.16),
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: isDark ? 0.15 : 0.04),
+              blurRadius: 8,
+              offset: const Offset(0, 2),
+            ),
+          ],
+        ),
+        child: Theme(
+          data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+          child: ExpansionTile(
+            shape: const Border(),
+            collapsedShape: const Border(),
+            tilePadding:
+                const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+            childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+            // ── Collapsed row ──────────────────────────────────────────────
+            leading: Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: statusColor.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Icon(
+                isArchived
+                    ? Icons.archive_outlined
+                    : isExpired
+                        ? Icons.schedule_rounded
+                        : Icons.campaign_rounded,
+                size: 16,
+                color: statusColor,
+              ),
+            ),
+            title: Text(
+              opportunity.title,
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+                color: fgPrimary,
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            subtitle: Wrap(
+              spacing: 8,
+              runSpacing: 2,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                _OpportunityMetaLabel(
+                  icon: Icons.people_outline,
+                  label:
+                      '${opportunity.joinCount} applicant${opportunity.joinCount == 1 ? '' : 's'}',
+                  color: fgSecondary,
+                ),
+                InkWell(
+                  onTap: onFindPotential,
+                  borderRadius: BorderRadius.circular(999),
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                    child: Icon(
+                      Icons.manage_search_rounded,
+                      size: 13,
+                      color: _lecturerCardBlue,
+                    ),
+                  ),
+                ),
+                if (opportunity.opportunityDeadline != null)
+                  _OpportunityMetaLabel(
+                    icon: Icons.schedule,
+                    label: _formatDeadline(opportunity.opportunityDeadline!),
+                    color: fgSecondary,
+                  ),
+              ],
+            ),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: statusColor,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    statusLabel,
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                PopupMenuButton<String>(
+                  icon: Icon(Icons.more_vert_rounded,
+                      size: 18, color: fgSecondary),
+                  onSelected: (value) {
+                    if (value == 'edit') {
+                      onEdit();
+                    } else if (value == 'delete') {
+                      onDelete();
+                    } else if (value == 'restore') {
+                      onRestore?.call();
+                    } else if (value == 'archive') {
+                      onArchive();
+                    }
+                  },
+                  itemBuilder: (ctx) => [
+                    const PopupMenuItem<String>(
+                      value: 'edit',
+                      child: ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        leading: Icon(Icons.edit_outlined),
+                        title: Text('Edit'),
+                      ),
+                    ),
+                    if (isArchived)
+                      const PopupMenuItem<String>(
+                        value: 'restore',
+                        child: ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          leading: Icon(Icons.unarchive_outlined),
+                          title: Text('Unarchive'),
+                        ),
+                      )
+                    else
+                      const PopupMenuItem<String>(
+                        value: 'archive',
+                        child: ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          leading: Icon(Icons.archive_outlined),
+                          title: Text('Archive'),
+                        ),
+                      ),
+                    const PopupMenuItem<String>(
+                      value: 'delete',
+                      child: ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        leading: Icon(Icons.delete_outline_rounded,
+                            color: AppColors.danger),
+                        title: Text('Delete',
+                            style: TextStyle(color: AppColors.danger)),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+            // ── Expanded details ───────────────────────────────────────────
+            children: [
+              const Divider(height: 1),
+              const SizedBox(height: 12),
+              // Area of expertise
+              if (opportunity.areaOfExpertise != null) ...[
+                Row(
+                  children: [
+                    Icon(Icons.work_outline, size: 14, color: fgSecondary),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        opportunity.areaOfExpertise!,
+                        style: GoogleFonts.plusJakartaSans(
+                            fontSize: 12, color: fgSecondary),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+              ],
+              // Skills
+              if (opportunity.skillsUsed.isNotEmpty) ...[
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: opportunity.skillsUsed
+                      .take(6)
+                      .map(
+                        (s) => Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: _lecturerCardBlue.withValues(
+                                alpha: isDark ? 0.20 : 0.08),
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(
+                              color: _lecturerCardBlue.withValues(
+                                  alpha: isDark ? 0.35 : 0.18),
+                            ),
+                          ),
+                          child: Text(
+                            s,
+                            style: GoogleFonts.plusJakartaSans(
+                              fontSize: 11,
+                              color: _lecturerCardBlue,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      )
+                      .toList(),
+                ),
+                const SizedBox(height: 12),
+              ],
+              // Action buttons
+              Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed: () => context.push(
+                        RouteNames.lecturerApplicants,
+                        extra: opportunity,
+                      ),
+                      icon: const Icon(Icons.people_rounded, size: 15),
+                      label: Text(
+                        'View Applicants',
+                        style: GoogleFonts.plusJakartaSans(
+                            fontSize: 12, fontWeight: FontWeight.w700),
+                      ),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: _lecturerButtonGreen,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 9),
+                        shape: RoundedRectangleBorder(
+                          borderRadius:
+                              BorderRadius.circular(AppDimensions.radiusMd),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: onFindPotential,
+                      icon: const Icon(Icons.manage_search_rounded, size: 15),
+                      label: Text(
+                        'Potential Students',
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.plusJakartaSans(
+                            fontSize: 12, fontWeight: FontWeight.w700),
+                      ),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: _lecturerCardBlue,
+                        side: BorderSide(
+                          color: _lecturerCardBlue.withValues(alpha: 0.45),
+                        ),
+                        padding: const EdgeInsets.symmetric(vertical: 9),
+                        shape: RoundedRectangleBorder(
+                          borderRadius:
+                              BorderRadius.circular(AppDimensions.radiusMd),
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (isArchived && onRestore != null) ...[
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: onRestore,
+                        icon: const Icon(Icons.unarchive_outlined, size: 15),
+                        label: Text(
+                          'Unarchive',
+                          style: GoogleFonts.plusJakartaSans(
+                              fontSize: 12, fontWeight: FontWeight.w700),
+                        ),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppColors.primary,
+                          side: BorderSide(
+                              color: AppColors.primary.withValues(alpha: 0.55)),
+                          padding: const EdgeInsets.symmetric(vertical: 9),
+                          shape: RoundedRectangleBorder(
+                            borderRadius:
+                                BorderRadius.circular(AppDimensions.radiusMd),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

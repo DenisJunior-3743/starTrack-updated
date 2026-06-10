@@ -6,9 +6,13 @@ One local proxy powers:
 - chatbot: openAiChatbot
 - project approval: openAiProjectValidation
 
-All app runs below use:
+All app runs below use only the local proxy from Flutter:
 OPENAI_PROXY_BASE_URL=http://127.0.0.1:8787
+OPENAI_DISABLE_CLOUD_FALLBACK=true
 OPENAI_CHATBOT_AI_ONLY=true
+
+The OpenAI API key stays inside the local proxy process. It is not injected
+into Flutter web, debug APK, or release APK builds.
 
 ======================================================================
 TEST ALL LOCAL AI ENDPOINTS
@@ -26,7 +30,7 @@ RUN ANDROID WITH LOCAL AI
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\Run-StarTrackAI.ps1 android
 
 Optional specific device:
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\Run-StarTrackAI.ps1 android -Device RFGYC1PEY6
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\Run-StarTrackAI.ps1 android -Device RFGYC1PEY6F
 
 ======================================================================
 ASSEMBLE DEBUG APK WITH LOCAL AI
@@ -35,6 +39,28 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\Run-StarTrackA
 
 Output:
 build\app\outputs\flutter-apk\app-debug.apk
+
+======================================================================
+BUILD RELEASE APK WITH LOCAL AI
+======================================================================
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\Run-StarTrackAI.ps1 release-local
+
+Short alias:
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\Run-StarTrackAI.ps1 release
+
+Output:
+build\app\outputs\flutter-apk\app-release.apk
+
+======================================================================
+PREPARE A CONNECTED ANDROID DEVICE FOR LOCAL AI
+======================================================================
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\Run-StarTrackAI.ps1 prepare-android
+
+Android local AI uses adb reverse:
+device localhost:8787 -> laptop localhost:8787
+
+Keep USB debugging connected while testing a local-proxy APK.
+Run prepare-android again after reconnecting the phone.
 
 ======================================================================
 START ONLY THE LOCAL AI PROXY
@@ -50,24 +76,18 @@ STOP THE LOCAL AI PROXY
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\Run-StarTrackAI.ps1 stop
 
 ======================================================================
-LOCAL RELEASE APK TEST
+CREATE IMPORTANT COMPILABLE ZIP FOR 700 MB CD
 ======================================================================
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\Run-StarTrackAI.ps1 apk-local
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\Create-StarTrackCDPackage.ps1
 
-Note:
-Android local AI uses adb reverse:
-device localhost:8787 -> laptop localhost:8787
+Optional custom output file:
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\Create-StarTrackCDPackage.ps1 -OutputZip .\MUST_StarTrack_Important_Compilable.zip
 
-Keep USB debugging connected while testing a local-proxy APK.
-
-
+Optional custom CD size limit:
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\Create-StarTrackCDPackage.ps1 -MaxSizeMB 700
 
 
 
 
 
-# Android
-powershell -NoProfile -ExecutionPolicy Bypass -File "D:\start_track\must_startrack\scripts\Run-StarTrackAI.ps1" android -Device RFGYC1PEY6F
-
-# Or for web (but chatbot is mobile-only)
-.\scripts\Run-StarTrackAI.ps1 web
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\Run-StarTrackAI.ps1 release-embedded

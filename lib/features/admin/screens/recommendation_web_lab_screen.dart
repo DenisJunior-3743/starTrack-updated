@@ -16,14 +16,7 @@ import '../../../data/remote/recommender_service.dart';
 import '../../../data/remote/skill_pattern_service.dart';
 import '../widgets/js_visualization_panel.dart';
 
-enum _LabCategory { feed, personalized, global }
 enum _PersonalizedTab { opportunities, collaborators }
-
-class _RankedStudentItem {
-  const _RankedStudentItem({required this.user, required this.globalScore});
-  final UserModel user;
-  final double globalScore;
-}
 
 class RecommendationWebLabScreen extends StatefulWidget {
   const RecommendationWebLabScreen({super.key});
@@ -33,22 +26,20 @@ class RecommendationWebLabScreen extends StatefulWidget {
       _RecommendationWebLabScreenState();
 }
 
-class _RecommendationWebLabScreenState extends State<RecommendationWebLabScreen> {
+class _RecommendationWebLabScreenState
+    extends State<RecommendationWebLabScreen> {
   static const int _studentSampleSize = 20;
 
   bool _loading = true;
   String? _error;
-  _LabCategory _category = _LabCategory.feed;
   _PersonalizedTab _personalizedTab = _PersonalizedTab.opportunities;
 
   List<UserModel> _students = const <UserModel>[];
   List<PostModel> _posts = const <PostModel>[];
   String? _selectedStudentId;
 
-  List<FeedVideoQueueItem> _feedVideoQueue = const <FeedVideoQueueItem>[];
   List<RecommendedPost> _personalizedOpportunities = const <RecommendedPost>[];
   List<RecommendedUser> _personalizedCollaborators = const <RecommendedUser>[];
-  List<_RankedStudentItem> _globalStudentRanks = const <_RankedStudentItem>[];
   SkillPatternResult _skillPatterns = SkillPatternResult.empty();
 
   _KMeansTrace? _kMeansTrace;
@@ -74,7 +65,8 @@ class _RecommendationWebLabScreenState extends State<RecommendationWebLabScreen>
 
       final users = await firestore.getAllUsersFromRemote(limit: 500);
       final students = users
-          .where((u) => u.role.name == 'student' && u.isActive && u.profile != null)
+          .where((u) =>
+              u.role.name == 'student' && u.isActive && u.profile != null)
           .toList(growable: false);
 
       if (students.isEmpty) {
@@ -91,8 +83,10 @@ class _RecommendationWebLabScreenState extends State<RecommendationWebLabScreen>
           return bi.compareTo(ai);
         });
 
-      final sampledStudents = sampled.take(_studentSampleSize).toList(growable: false);
-      final selected = _selectedStudentId != null && sampledStudents.any((u) => u.id == _selectedStudentId)
+      final sampledStudents =
+          sampled.take(_studentSampleSize).toList(growable: false);
+      final selected = _selectedStudentId != null &&
+              sampledStudents.any((u) => u.id == _selectedStudentId)
           ? _selectedStudentId!
           : sampledStudents.first.id;
 
@@ -101,16 +95,12 @@ class _RecommendationWebLabScreenState extends State<RecommendationWebLabScreen>
         throw StateError('No posts were found.');
       }
 
-      final selectedStudent = sampledStudents.firstWhere((u) => u.id == selected);
+      final selectedStudent =
+          sampledStudents.firstWhere((u) => u.id == selected);
       final skillPatterns = await sl<SkillPatternService>().buildFromContext(
         userSkills: selectedStudent.profile?.skills ?? const <String>[],
         candidatePosts: posts,
         mode: 'personalized',
-      );
-
-      final feedQueue = recommender.buildFeedVideoQueue(
-        user: selectedStudent,
-        candidates: posts,
       );
 
       final opportunities = await recommender.rankHybrid(
@@ -125,14 +115,6 @@ class _RecommendationWebLabScreenState extends State<RecommendationWebLabScreen>
         candidates: sampledStudents,
       );
 
-      final globalRanks = sampledStudents.map((u) {
-        return _RankedStudentItem(
-          user: u,
-          globalScore: recommender.computeGlobalStudentScore(u),
-        );
-      }).toList(growable: false)
-        ..sort((a, b) => b.globalScore.compareTo(a.globalScore));
-
       final kMeansTrace = _buildKMeansTrace(sampledStudents);
 
       if (!mounted) return;
@@ -143,11 +125,9 @@ class _RecommendationWebLabScreenState extends State<RecommendationWebLabScreen>
         _selectedStudentId = selected;
         _globalImpactByStudentId = impactMap;
 
-        _feedVideoQueue = feedQueue;
         _personalizedOpportunities = opportunities;
         _personalizedCollaborators = collaborators;
-        _globalStudentRanks = globalRanks;
-        
+
         _skillPatterns = skillPatterns;
         _kMeansTrace = kMeansTrace;
         _loading = false;
@@ -160,7 +140,6 @@ class _RecommendationWebLabScreenState extends State<RecommendationWebLabScreen>
       });
     }
   }
-
 
   _KMeansTrace _buildKMeansTrace(List<UserModel> students) {
     final points = students
@@ -213,7 +192,8 @@ class _RecommendationWebLabScreenState extends State<RecommendationWebLabScreen>
         }
 
         final s = members.fold<_FeatureVector>(
-          const _FeatureVector(skillsDensity: 0, activityDensity: 0, completeness: 0),
+          const _FeatureVector(
+              skillsDensity: 0, activityDensity: 0, completeness: 0),
           (acc, p) => _FeatureVector(
             skillsDensity: acc.skillsDensity + p.vector.skillsDensity,
             activityDensity: acc.activityDensity + p.vector.activityDensity,
@@ -239,9 +219,8 @@ class _RecommendationWebLabScreenState extends State<RecommendationWebLabScreen>
       centroids = nextCentroids;
     }
 
-    final finalAssignments = iterations.isNotEmpty
-        ? iterations.last.assignments
-        : <String, int>{};
+    final finalAssignments =
+        iterations.isNotEmpty ? iterations.last.assignments : <String, int>{};
 
     return _KMeansTrace(
       points: points,
@@ -262,6 +241,24 @@ class _RecommendationWebLabScreenState extends State<RecommendationWebLabScreen>
       p.skills.isNotEmpty,
     ].where((v) => v).length;
     return (completed / 4.0).clamp(0.0, 1.0).toDouble();
+  }
+
+  double _clusterScore(_FeatureVector v) =>
+      v.skillsDensity * 0.45 + v.activityDensity * 0.35 + v.completeness * 0.20;
+
+  String _clusterName(int clusterId, List<_FeatureVector> centroids) {
+    if (centroids.isEmpty || clusterId >= centroids.length) {
+      return 'Group ${clusterId + 1}';
+    }
+    final ranked = centroids.asMap().entries.toList()
+      ..sort(
+          (a, b) => _clusterScore(b.value).compareTo(_clusterScore(a.value)));
+    final rank = ranked.indexWhere((e) => e.key == clusterId);
+    return switch (rank) {
+      0 => 'Star Performers',
+      1 => 'Skill Builders',
+      _ => 'Emerging Talents',
+    };
   }
 
   double _impactScoreForProfile(dynamic profile) {
@@ -285,67 +282,17 @@ class _RecommendationWebLabScreenState extends State<RecommendationWebLabScreen>
     return (weighted * 100).clamp(0.0, 100.0).toDouble();
   }
 
-  Future<void> _onStudentChanged(String? userId) async {
-    if (userId == null || userId == _selectedStudentId) {
-      return;
-    }
-
-    setState(() {
-      _selectedStudentId = userId;
-      _loading = true;
-    });
-
-    try {
-      final selected = _students.firstWhere((u) => u.id == userId);
-      final recommender = sl<RecommenderService>();
-      final skillPatterns = await sl<SkillPatternService>().buildFromContext(
-        userSkills: selected.profile?.skills ?? const <String>[],
-        candidatePosts: _posts,
-        mode: _category == _LabCategory.personalized ? 'personalized' : 'feed',
-      );
-
-      final feedQueue = recommender.buildFeedVideoQueue(
-        user: selected,
-        candidates: _posts,
-      );
-
-      final opportunities = await recommender.rankHybrid(
-        user: selected,
-        candidates: _posts.where((p) => p.type == 'opportunity').toList(),
-        skillPatterns: skillPatterns,
-        allowProxyFallback: true,
-      );
-
-      final collaborators = recommender.rankCollaborators(
-        currentUser: selected,
-        candidates: _students,
-      );
-
-      if (!mounted) return;
-
-      setState(() {
-        _feedVideoQueue = feedQueue;
-        _personalizedOpportunities = opportunities;
-        _personalizedCollaborators = collaborators;
-        _skillPatterns = skillPatterns;
-        _loading = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _error = '$e';
-        _loading = false;
-      });
-    }
-  }
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final textPrimary = isDark ? AppColors.textPrimaryDark : AppColors.textPrimaryLight;
-    final textSecondary = isDark ? AppColors.textSecondaryDark : AppColors.textSecondaryLight;
+    final textPrimary =
+        isDark ? AppColors.textPrimaryDark : AppColors.textPrimaryLight;
+    final textSecondary =
+        isDark ? AppColors.textSecondaryDark : AppColors.textSecondaryLight;
 
     return Scaffold(
-      backgroundColor: isDark ? AppColors.backgroundDark : AppColors.backgroundLight,
+      backgroundColor:
+          isDark ? AppColors.backgroundDark : AppColors.backgroundLight,
       appBar: AppBar(
         title: Text(
           'Recommendation Web Lab',
@@ -364,7 +311,7 @@ class _RecommendationWebLabScreenState extends State<RecommendationWebLabScreen>
                     children: [
                       _heroCard(textPrimary, textSecondary),
                       const SizedBox(height: 12),
-                      _controlsCard(textPrimary, textSecondary),
+                      _personalizedFocusCard(textPrimary, textSecondary),
                       const SizedBox(height: 12),
                       _skillPatternPanel(textPrimary, textSecondary),
                       const SizedBox(height: 12),
@@ -415,7 +362,7 @@ class _RecommendationWebLabScreenState extends State<RecommendationWebLabScreen>
           const SizedBox(height: 6),
           Text(
             'Sampled ${_students.length} students directly from Firestore.\n'
-            'Visualizing Feed, Personalized, and General recommendation pipelines with full math trace.',
+            'Visualizing the personalized recommendation pipeline with full skill-pattern, cluster, local math, and AI rerank trace.',
             style: GoogleFonts.plusJakartaSans(
               color: Colors.white.withValues(alpha: 0.92),
               fontSize: 12,
@@ -427,9 +374,15 @@ class _RecommendationWebLabScreenState extends State<RecommendationWebLabScreen>
             spacing: 8,
             runSpacing: 8,
             children: [
-              _MetricPill(label: 'Selected Student Impact', value: '${impact.toStringAsFixed(1)}%'),
+              _MetricPill(
+                label: 'Anchor Impact',
+                value: '${impact.toStringAsFixed(1)}%',
+              ),
               _MetricPill(label: 'Posts Pool', value: '${_posts.length}'),
-              _MetricPill(label: 'AI Available', value: _aiConfigured ? 'Yes' : 'No'),
+              _MetricPill(
+                label: 'AI Available',
+                value: _aiConfigured ? 'Yes' : 'No',
+              ),
             ],
           ),
         ],
@@ -437,13 +390,13 @@ class _RecommendationWebLabScreenState extends State<RecommendationWebLabScreen>
     );
   }
 
-  Widget _controlsCard(Color textPrimary, Color textSecondary) {
+  Widget _personalizedFocusCard(Color textPrimary, Color textSecondary) {
     return _panel(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'Category + Student Controls',
+            'Personalized Recommendation Focus',
             style: GoogleFonts.plusJakartaSans(
               fontWeight: FontWeight.w700,
               fontSize: 14,
@@ -451,50 +404,28 @@ class _RecommendationWebLabScreenState extends State<RecommendationWebLabScreen>
             ),
           ),
           const SizedBox(height: 10),
+          Text(
+            'This lab is locked to personalized recommendations so the panel sees one clear workflow: opportunity fit first, then collaborator fit.',
+            style: GoogleFonts.plusJakartaSans(
+              fontSize: 12,
+              height: 1.45,
+              color: textSecondary,
+            ),
+          ),
+          const SizedBox(height: 10),
           Wrap(
             spacing: 8,
             runSpacing: 8,
             children: [
-              _categoryChip(_LabCategory.feed, 'Feed'),
-              _categoryChip(_LabCategory.personalized, 'Personalized'),
-              _categoryChip(_LabCategory.global, 'Global'),
-            ],
-          ),
-          if (_category == _LabCategory.personalized) ...[
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                _personalizedTabChip(_PersonalizedTab.opportunities, 'Opportunities'),
-                _personalizedTabChip(_PersonalizedTab.collaborators, 'Collaborators'),
-              ],
-            ),
-          ],
-          const SizedBox(height: 10),
-          DropdownButtonFormField<String>(
-            initialValue: _selectedStudentId,
-            decoration: InputDecoration(
-              labelText: 'Student sample (max 20)',
-              labelStyle: GoogleFonts.plusJakartaSans(fontSize: 12),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(10),
+              _personalizedTabChip(
+                _PersonalizedTab.opportunities,
+                'Opportunities',
               ),
-              isDense: true,
-            ),
-            items: _students
-                .map(
-                  (u) => DropdownMenuItem(
-                    value: u.id,
-                    child: Text(
-                      _displayName(u),
-                      style: GoogleFonts.plusJakartaSans(fontSize: 12),
-                    ),
-                  ),
-                )
-                .toList(growable: false),
-            onChanged:
-                _category == _LabCategory.global ? null : _onStudentChanged,
+              _personalizedTabChip(
+                _PersonalizedTab.collaborators,
+                'Collaborators',
+              ),
+            ],
           ),
         ],
       ),
@@ -525,70 +456,184 @@ class _RecommendationWebLabScreenState extends State<RecommendationWebLabScreen>
 
   Widget _kMeansPanel(Color textPrimary, Color textSecondary) {
     final trace = _kMeansTrace;
-    if (trace == null) {
-      return const SizedBox.shrink();
-    }
+    if (trace == null) return const SizedBox.shrink();
+
+    final finalCentroids = trace.iterations.isNotEmpty
+        ? trace.iterations.last.centroids
+        : const <_FeatureVector>[];
 
     final finalCounts = <int, int>{0: 0, 1: 0, 2: 0};
     for (final cluster in trace.finalAssignments.values) {
       finalCounts[cluster] = (finalCounts[cluster] ?? 0) + 1;
     }
 
+    const clusterColors = <Color>[
+      Color(0xFF1F6FEB),
+      Color(0xFF0F9D58),
+      Color(0xFFE67E22),
+    ];
+    final clusterNames =
+        List.generate(3, (i) => _clusterName(i, finalCentroids));
+
     return _panel(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          // ── Header ──────────────────────────────────────────────────────────
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: AppColors.primary.withValues(alpha: 0.10),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: const Icon(Icons.bubble_chart_rounded,
+                    size: 18, color: AppColors.primary),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Step 1: K-Means Clustering',
+                      style: GoogleFonts.plusJakartaSans(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 14,
+                          color: textPrimary),
+                    ),
+                    Text(
+                      'Student cohort grouping by skills, activity & profile completeness',
+                      style: GoogleFonts.plusJakartaSans(
+                          fontSize: 11, color: textSecondary),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+
+          // ── Cluster summary cards ────────────────────────────────────────────
+          Row(
+            children: List.generate(3, (i) {
+              final count = finalCounts[i] ?? 0;
+              final color = clusterColors[i];
+              final name = clusterNames[i];
+              return Expanded(
+                child: Padding(
+                  padding: EdgeInsets.only(right: i < 2 ? 8 : 0),
+                  child: Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: color.withValues(alpha: 0.07),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: color.withValues(alpha: 0.28)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Container(
+                              width: 8,
+                              height: 8,
+                              decoration: BoxDecoration(
+                                  color: color, shape: BoxShape.circle),
+                            ),
+                            const SizedBox(width: 5),
+                            Expanded(
+                              child: Text(
+                                name,
+                                style: GoogleFonts.plusJakartaSans(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w700,
+                                    color: color),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 5),
+                        Text(
+                          '$count',
+                          style: GoogleFonts.plusJakartaSans(
+                              fontSize: 22,
+                              fontWeight: FontWeight.w800,
+                              color: textPrimary),
+                        ),
+                        Text(
+                          'students',
+                          style: GoogleFonts.plusJakartaSans(
+                              fontSize: 10, color: textSecondary),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            }),
+          ),
+          const SizedBox(height: 14),
+
+          // ── Convergence trace ────────────────────────────────────────────────
           Text(
-            'Step 1: K-Means (Cluster Visualization Layer)',
+            'Convergence Trace',
             style: GoogleFonts.plusJakartaSans(
-              fontWeight: FontWeight.w700,
-              fontSize: 14,
-              color: textPrimary,
-            ),
+                fontWeight: FontWeight.w700, fontSize: 12, color: textPrimary),
           ),
           const SizedBox(height: 6),
-          Text(
-            'This module computes K-means over normalized student vectors: '
-            '[skills_density, activity_density, profile_completeness]. '
-            'The production recommender uses cluster tags in content metadata; '
-            'this layer visualizes how cohort grouping behaves.',
-            style: GoogleFonts.plusJakartaSans(
-              fontSize: 12,
-              height: 1.45,
-              color: textSecondary,
-            ),
-          ),
-          const SizedBox(height: 10),
           ...trace.iterations.map((it) {
             final counts = <int, int>{0: 0, 1: 0, 2: 0};
             for (final cluster in it.assignments.values) {
               counts[cluster] = (counts[cluster] ?? 0) + 1;
             }
             return Padding(
-              padding: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.only(bottom: 6),
               child: Container(
-                padding: const EdgeInsets.all(10),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                 decoration: BoxDecoration(
-                  color: AppColors.primary.withValues(alpha: 0.06),
-                  borderRadius: BorderRadius.circular(10),
+                  color: AppColors.primary.withValues(alpha: 0.04),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                      color: AppColors.primary.withValues(alpha: 0.10)),
                 ),
                 child: Row(
                   children: [
-                    Expanded(
-                      child: Text(
-                        'Iteration ${it.iteration}',
-                        style: GoogleFonts.plusJakartaSans(
-                          fontWeight: FontWeight.w700,
-                          fontSize: 12,
-                          color: textPrimary,
-                        ),
-                      ),
-                    ),
                     Text(
-                      'C0:${counts[0]}  C1:${counts[1]}  C2:${counts[2]}',
+                      'Iter ${it.iteration}',
                       style: GoogleFonts.plusJakartaSans(
-                        fontSize: 12,
-                        color: textSecondary,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 11,
+                          color: textPrimary),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Wrap(
+                        spacing: 10,
+                        children: List.generate(3, (i) {
+                          return Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                width: 6,
+                                height: 6,
+                                decoration: BoxDecoration(
+                                    color: clusterColors[i],
+                                    shape: BoxShape.circle),
+                              ),
+                              const SizedBox(width: 3),
+                              Text(
+                                '${counts[i] ?? 0}',
+                                style: GoogleFonts.plusJakartaSans(
+                                    fontSize: 11, color: textSecondary),
+                              ),
+                            ],
+                          );
+                        }),
                       ),
                     ),
                   ],
@@ -596,38 +641,53 @@ class _RecommendationWebLabScreenState extends State<RecommendationWebLabScreen>
               ),
             );
           }),
-          const SizedBox(height: 6),
+          const SizedBox(height: 12),
+
+          // ── Final student assignments ────────────────────────────────────────
           Text(
-            'Final mapping (Student -> Cluster):',
+            'Final Student Assignments',
             style: GoogleFonts.plusJakartaSans(
-              fontWeight: FontWeight.w700,
-              fontSize: 12,
-              color: textPrimary,
-            ),
+                fontWeight: FontWeight.w700, fontSize: 12, color: textPrimary),
           ),
           const SizedBox(height: 6),
           Wrap(
             spacing: 6,
             runSpacing: 6,
             children: _students.map((u) {
-              final cluster = trace.finalAssignments[u.id] ?? 0;
+              final cluster = (trace.finalAssignments[u.id] ?? 0).clamp(0, 2);
+              final color = clusterColors[cluster];
               return Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 decoration: BoxDecoration(
-                  color: AppColors.primary.withValues(alpha: 0.1),
+                  color: color.withValues(alpha: 0.09),
                   borderRadius: BorderRadius.circular(999),
+                  border: Border.all(color: color.withValues(alpha: 0.30)),
                 ),
-                child: Text(
-                  '${_displayName(u)} -> C$cluster',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                  ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 6,
+                      height: 6,
+                      decoration:
+                          BoxDecoration(color: color, shape: BoxShape.circle),
+                    ),
+                    const SizedBox(width: 5),
+                    Text(
+                      _displayName(u),
+                      style: GoogleFonts.plusJakartaSans(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: color),
+                    ),
+                  ],
                 ),
               );
             }).toList(growable: false),
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 16),
+
+          // ── Visualizations ───────────────────────────────────────────────────
           LayoutBuilder(
             builder: (context, constraints) {
               final isCompact = constraints.maxWidth < 600;
@@ -635,22 +695,20 @@ class _RecommendationWebLabScreenState extends State<RecommendationWebLabScreen>
                 chartId:
                     'kmeans-${_selectedStudentId ?? 'none'}-${_students.length}',
                 title: 'Cluster distribution (histogram)',
-                labels: const ['Cluster 0', 'Cluster 1', 'Cluster 2'],
+                labels: clusterNames,
                 values: [
                   (finalCounts[0] ?? 0).toDouble(),
                   (finalCounts[1] ?? 0).toDouble(),
                   (finalCounts[2] ?? 0).toDouble(),
                 ],
                 color: AppColors.primary,
-                height: 240,
+                height: 260,
               );
-              final centroids = trace.iterations.isNotEmpty
-                  ? trace.iterations.last.centroids
-                  : const <_FeatureVector>[];
               final scatter = _LabClusterScatterPlot(
                 points: trace.points,
                 assignments: trace.finalAssignments,
-                centroids: centroids,
+                centroids: finalCentroids,
+                clusterNames: clusterNames,
               );
               if (isCompact) {
                 return Column(
@@ -696,7 +754,7 @@ class _RecommendationWebLabScreenState extends State<RecommendationWebLabScreen>
           const SizedBox(height: 6),
           Text(
             'The backend groups semantically similar skills into reusable clusters. '
-            'These clusters then feed both the feed ranking and personalized reranking.',
+            'These clusters then guide personalized opportunity and collaborator ranking.',
             style: GoogleFonts.plusJakartaSans(
               fontSize: 12,
               height: 1.45,
@@ -708,24 +766,31 @@ class _RecommendationWebLabScreenState extends State<RecommendationWebLabScreen>
             spacing: 8,
             runSpacing: 8,
             children: [
-              _MetricPill(label: 'Source', value: _skillPatterns.source),
-              _MetricPill(label: 'Clusters', value: '${clusters.length}'),
+              _MetricPill(
+                  label: 'Source', value: _skillPatterns.source, dark: false),
+              _MetricPill(
+                  label: 'Clusters', value: '${clusters.length}', dark: false),
               _MetricPill(
                 label: 'Skills Processed',
                 value: '${_skillPatterns.normalizedSkills.length}',
+                dark: false,
               ),
               _MetricPill(
                 label: 'Correlations',
                 value: '${correlations.length}',
+                dark: false,
               ),
             ],
           ),
           if (clusters.isNotEmpty) ...[
             const SizedBox(height: 10),
             JsVisualizationPanel(
-              chartId: 'skill-pattern-${_selectedStudentId ?? 'none'}-${clusters.length}',
+              chartId:
+                  'skill-pattern-${_selectedStudentId ?? 'none'}-${clusters.length}',
               title: 'Cluster Size Distribution (Backend Skill Patterns)',
-              labels: clusters.map((cluster) => cluster.label).toList(growable: false),
+              labels: clusters
+                  .map((cluster) => cluster.label)
+                  .toList(growable: false),
               values: clusters
                   .map((cluster) => cluster.skills.length.toDouble())
                   .toList(growable: false),
@@ -822,7 +887,8 @@ class _RecommendationWebLabScreenState extends State<RecommendationWebLabScreen>
                     ? <String, dynamic>{
                         'source': _skillPatterns.source,
                         'clusters': clusters.map((c) => c.toMap()).toList(),
-                        'correlations': correlations.map((c) => c.toMap()).toList(),
+                        'correlations':
+                            correlations.map((c) => c.toMap()).toList(),
                       }
                     : _skillPatterns.rawPayload,
               ),
@@ -839,27 +905,11 @@ class _RecommendationWebLabScreenState extends State<RecommendationWebLabScreen>
   }
 
   Widget _localMathPanel(Color textPrimary, Color textSecondary) {
-    if (_category == _LabCategory.global) {
-       return const SizedBox.shrink(); 
-    }
-
     List<dynamic> items = [];
     String title = '';
     Map<String, double> weights = {};
 
-    if (_category == _LabCategory.feed) {
-      items = _feedVideoQueue.take(10).toList(growable: false);
-      title = 'Feed Local Calculation';
-      weights = {
-        'skill_signal': 0.28,
-        'faculty_signal': 0.15,
-        'program_signal': 0.10,
-        'category_signal': 0.20,
-        'search_signal': 0.17,
-        'engagement_signal': 0.05,
-        'freshness_signal': 0.05,
-      };
-    } else if (_personalizedTab == _PersonalizedTab.opportunities) {
+    if (_personalizedTab == _PersonalizedTab.opportunities) {
       items = _personalizedOpportunities.take(10).toList(growable: false);
       title = 'Opportunities Local Math';
       weights = {
@@ -892,13 +942,19 @@ class _RecommendationWebLabScreenState extends State<RecommendationWebLabScreen>
         children: [
           Text(
             'Step 2: $title (Calculation Trace)',
-            style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w700, fontSize: 14, color: textPrimary),
+            style: GoogleFonts.plusJakartaSans(
+                fontWeight: FontWeight.w700, fontSize: 14, color: textPrimary),
           ),
           const SizedBox(height: 6),
           Wrap(
             spacing: 8,
             runSpacing: 8,
-            children: weights.entries.map((e) => _MetricPill(label: e.key, value: e.value.toStringAsFixed(2))).toList(growable: false),
+            children: weights.entries
+                .map((e) => _MetricPill(
+                    label: e.key,
+                    value: e.value.toStringAsFixed(2),
+                    dark: false))
+                .toList(growable: false),
           ),
           const SizedBox(height: 10),
           SingleChildScrollView(
@@ -906,7 +962,9 @@ class _RecommendationWebLabScreenState extends State<RecommendationWebLabScreen>
             child: DataTable(
               columns: [
                 const DataColumn(label: Text('Item')),
-                ...weights.keys.take(5).map((k) => DataColumn(label: Text(k.split('_').first))),
+                ...weights.keys
+                    .take(5)
+                    .map((k) => DataColumn(label: Text(k.split('_').first))),
                 const DataColumn(label: Text('Final')),
               ],
               rows: items.take(8).map((item) {
@@ -914,11 +972,7 @@ class _RecommendationWebLabScreenState extends State<RecommendationWebLabScreen>
                 String name;
                 double finalScore;
 
-                if (item is FeedVideoQueueItem) {
-                  b = item.signalBreakdown;
-                  name = item.post.title;
-                  finalScore = item.eligibilityScore;
-                } else if (item is RecommendedPost) {
+                if (item is RecommendedPost) {
                   b = item.scoreBreakdown;
                   name = item.post.title;
                   finalScore = item.score;
@@ -934,10 +988,17 @@ class _RecommendationWebLabScreenState extends State<RecommendationWebLabScreen>
                   cells: [
                     DataCell(SizedBox(
                       width: 150,
-                      child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: GoogleFonts.plusJakartaSans(fontSize: 11)),
+                      child: Text(name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: GoogleFonts.plusJakartaSans(fontSize: 11)),
                     )),
-                    ...weights.keys.take(5).map((k) => DataCell(Text(_d(b[k])))),
-                    DataCell(Text(_d(finalScore), style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w700))),
+                    ...weights.keys
+                        .take(5)
+                        .map((k) => DataCell(Text(_d(b[k])))),
+                    DataCell(Text(_d(finalScore),
+                        style: GoogleFonts.plusJakartaSans(
+                            fontWeight: FontWeight.w700))),
                   ],
                 );
               }).toList(growable: false),
@@ -949,22 +1010,33 @@ class _RecommendationWebLabScreenState extends State<RecommendationWebLabScreen>
   }
 
   Widget _aiPanel(Color textPrimary, Color textSecondary) {
-    if (_category != _LabCategory.personalized || _personalizedTab != _PersonalizedTab.opportunities) {
+    if (_personalizedTab != _PersonalizedTab.opportunities) {
       return const SizedBox.shrink();
     }
 
-    final aiRows = _personalizedOpportunities.where((r) => r.scoreBreakdown.containsKey('openai_score')).take(8).toList(growable: false);
+    final aiRows = _personalizedOpportunities
+        .where((r) => r.scoreBreakdown.containsKey('openai_score'))
+        .take(8)
+        .toList(growable: false);
 
     return _panel(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Step 3: AI Stage (OpenAI Rerank)', style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w700, fontSize: 14, color: textPrimary)),
+          Text('Step 3: AI Stage (OpenAI Rerank)',
+              style: GoogleFonts.plusJakartaSans(
+                  fontWeight: FontWeight.w700,
+                  fontSize: 14,
+                  color: textPrimary)),
           const SizedBox(height: 8),
           if (!_aiConfigured)
-            Text('OpenAI is not configured. Local ranking is active.', style: GoogleFonts.plusJakartaSans(fontSize: 12, color: AppColors.warningText))
+            Text('OpenAI is not configured. Local ranking is active.',
+                style: GoogleFonts.plusJakartaSans(
+                    fontSize: 12, color: AppColors.warningText))
           else if (aiRows.isEmpty)
-            Text('No OpenAI rerank rows were produced.', style: GoogleFonts.plusJakartaSans(fontSize: 12, color: textSecondary))
+            Text('No OpenAI rerank rows were produced.',
+                style: GoogleFonts.plusJakartaSans(
+                    fontSize: 12, color: textSecondary))
           else
             SingleChildScrollView(
               scrollDirection: Axis.horizontal,
@@ -978,7 +1050,12 @@ class _RecommendationWebLabScreenState extends State<RecommendationWebLabScreen>
                 rows: aiRows.map((item) {
                   final b = item.scoreBreakdown;
                   return DataRow(cells: [
-                    DataCell(SizedBox(width: 180, child: Text(item.post.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: GoogleFonts.plusJakartaSans(fontSize: 11)))),
+                    DataCell(SizedBox(
+                        width: 180,
+                        child: Text(item.post.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: GoogleFonts.plusJakartaSans(fontSize: 11)))),
                     DataCell(Text(_d(b['local_score'] ?? item.score))),
                     DataCell(Text(_d(b['openai_score']))),
                     DataCell(Text(_d(item.score))),
@@ -996,72 +1073,66 @@ class _RecommendationWebLabScreenState extends State<RecommendationWebLabScreen>
   }
 
   Widget _masterComparisonPanel(Color textPrimary, Color textSecondary) {
-    switch (_category) {
-      case _LabCategory.feed:
-        return _buildFeedComparisonTable(textPrimary, textSecondary);
-      case _LabCategory.personalized:
-        if (_personalizedTab == _PersonalizedTab.opportunities) {
-          return _buildOpportunitiesComparisonTable(textPrimary, textSecondary);
-        } else {
-          return _buildCollaboratorsComparisonTable(textPrimary, textSecondary);
-        }
-      case _LabCategory.global:
-        return _buildGlobalComparisonTable(textPrimary, textSecondary);
+    if (_personalizedTab == _PersonalizedTab.opportunities) {
+      return _buildOpportunitiesComparisonTable(textPrimary, textSecondary);
     }
+    return _buildCollaboratorsComparisonTable(textPrimary, textSecondary);
   }
 
-  Widget _buildFeedComparisonTable(Color textPrimary, Color textSecondary) {
-    if (_posts.isEmpty) return const SizedBox.shrink();
-    return _panel(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('Feed Tabulation (Before & After)', style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w700, fontSize: 14, color: textPrimary)),
-          const SizedBox(height: 16),
-          _buildTableWrapper(
-            headers: const ['DB Rank', 'Video Title', 'Feed Rank', 'Eligibility'],
-            itemCount: _posts.length,
-            builder: (context, index) {
-              final post = _posts[index];
-              final originalRank = index + 1;
-              final qIndex = _feedVideoQueue.indexWhere((r) => r.post.id == post.id);
-              return Row(
-                children: [
-                  SizedBox(width: 60, child: Text(originalRank.toString(), style: GoogleFonts.plusJakartaSans(fontSize: 12, color: textSecondary))),
-                  Expanded(flex: 3, child: Text(post.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: GoogleFonts.plusJakartaSans(fontSize: 12, color: textPrimary))),
-                  Expanded(child: _rankBadge(qIndex >= 0 ? (qIndex + 1).toString() : '-', originalRank, qIndex >= 0 ? qIndex + 1 : null)),
-                  Expanded(child: Text(qIndex >= 0 ? _d(_feedVideoQueue[qIndex].eligibilityScore) : '-', textAlign: TextAlign.center, style: GoogleFonts.plusJakartaSans(fontSize: 12))),
-                ],
-              );
-            },
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildOpportunitiesComparisonTable(Color textPrimary, Color textSecondary) {
-    final opportunities = _posts.where((p) => p.type == 'opportunity').toList(growable: false);
+  Widget _buildOpportunitiesComparisonTable(
+      Color textPrimary, Color textSecondary) {
+    final opportunities =
+        _posts.where((p) => p.type == 'opportunity').toList(growable: false);
     if (opportunities.isEmpty) return const SizedBox.shrink();
     return _panel(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Personalized Opportunities Tabulation', style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w700, fontSize: 14, color: textPrimary)),
+          Text('Personalized Opportunities Tabulation',
+              style: GoogleFonts.plusJakartaSans(
+                  fontWeight: FontWeight.w700,
+                  fontSize: 14,
+                  color: textPrimary)),
           const SizedBox(height: 16),
           _buildTableWrapper(
-            headers: const ['DB Rank', 'Opportunity Title', 'Personalized Rank', 'Score'],
+            headers: const [
+              'DB Rank',
+              'Opportunity Title',
+              'Personalized Rank',
+              'Score'
+            ],
             itemCount: opportunities.length,
             builder: (context, index) {
               final post = opportunities[index];
               final originalRank = index + 1;
-              final qIndex = _personalizedOpportunities.indexWhere((r) => r.post.id == post.id);
+              final qIndex = _personalizedOpportunities
+                  .indexWhere((r) => r.post.id == post.id);
               return Row(
                 children: [
-                  SizedBox(width: 60, child: Text(originalRank.toString(), style: GoogleFonts.plusJakartaSans(fontSize: 12, color: textSecondary))),
-                  Expanded(flex: 3, child: Text(post.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: GoogleFonts.plusJakartaSans(fontSize: 12, color: textPrimary))),
-                  Expanded(child: _rankBadge(qIndex >= 0 ? (qIndex + 1).toString() : '-', originalRank, qIndex >= 0 ? qIndex + 1 : null)),
-                  Expanded(child: Text(qIndex >= 0 ? _d(_personalizedOpportunities[qIndex].score) : '-', textAlign: TextAlign.center, style: GoogleFonts.plusJakartaSans(fontSize: 12))),
+                  SizedBox(
+                      width: 60,
+                      child: Text(originalRank.toString(),
+                          style: GoogleFonts.plusJakartaSans(
+                              fontSize: 12, color: textSecondary))),
+                  Expanded(
+                      flex: 3,
+                      child: Text(post.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: GoogleFonts.plusJakartaSans(
+                              fontSize: 12, color: textPrimary))),
+                  Expanded(
+                      child: _rankBadge(
+                          qIndex >= 0 ? (qIndex + 1).toString() : '-',
+                          originalRank,
+                          qIndex >= 0 ? qIndex + 1 : null)),
+                  Expanded(
+                      child: Text(
+                          qIndex >= 0
+                              ? _d(_personalizedOpportunities[qIndex].score)
+                              : '-',
+                          textAlign: TextAlign.center,
+                          style: GoogleFonts.plusJakartaSans(fontSize: 12))),
                 ],
               );
             },
@@ -1071,57 +1142,58 @@ class _RecommendationWebLabScreenState extends State<RecommendationWebLabScreen>
     );
   }
 
-  Widget _buildCollaboratorsComparisonTable(Color textPrimary, Color textSecondary) {
+  Widget _buildCollaboratorsComparisonTable(
+      Color textPrimary, Color textSecondary) {
     if (_students.isEmpty) return const SizedBox.shrink();
     return _panel(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Personalized Collaborators Tabulation', style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w700, fontSize: 14, color: textPrimary)),
+          Text('Personalized Collaborators Tabulation',
+              style: GoogleFonts.plusJakartaSans(
+                  fontWeight: FontWeight.w700,
+                  fontSize: 14,
+                  color: textPrimary)),
           const SizedBox(height: 16),
           _buildTableWrapper(
-            headers: const ['DB Rank', 'Collaborator Name', 'Recommended Rank', 'Score'],
+            headers: const [
+              'DB Rank',
+              'Collaborator Name',
+              'Recommended Rank',
+              'Score'
+            ],
             itemCount: _students.length,
             builder: (context, index) {
               final student = _students[index];
               final originalRank = index + 1;
-              final qIndex = _personalizedCollaborators.indexWhere((r) => r.user.id == student.id);
+              final qIndex = _personalizedCollaborators
+                  .indexWhere((r) => r.user.id == student.id);
               return Row(
                 children: [
-                  SizedBox(width: 60, child: Text(originalRank.toString(), style: GoogleFonts.plusJakartaSans(fontSize: 12, color: textSecondary))),
-                  Expanded(flex: 3, child: Text(_displayName(student), maxLines: 1, overflow: TextOverflow.ellipsis, style: GoogleFonts.plusJakartaSans(fontSize: 12, color: textPrimary))),
-                  Expanded(child: _rankBadge(qIndex >= 0 ? (qIndex + 1).toString() : '-', originalRank, qIndex >= 0 ? qIndex + 1 : null)),
-                  Expanded(child: Text(qIndex >= 0 ? _d(_personalizedCollaborators[qIndex].score) : '-', textAlign: TextAlign.center, style: GoogleFonts.plusJakartaSans(fontSize: 12))),
-                ],
-              );
-            },
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildGlobalComparisonTable(Color textPrimary, Color textSecondary) {
-    if (_students.isEmpty) return const SizedBox.shrink();
-    return _panel(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('Global Students Tabulation', style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w700, fontSize: 14, color: textPrimary)),
-          const SizedBox(height: 16),
-          _buildTableWrapper(
-            headers: const ['DB Rank', 'Student Name', 'Global Rank', 'Global Score'],
-            itemCount: _students.length,
-            builder: (context, index) {
-              final student = _students[index];
-              final originalRank = index + 1;
-              final qIndex = _globalStudentRanks.indexWhere((r) => r.user.id == student.id);
-              return Row(
-                children: [
-                  SizedBox(width: 60, child: Text(originalRank.toString(), style: GoogleFonts.plusJakartaSans(fontSize: 12, color: textSecondary))),
-                  Expanded(flex: 3, child: Text(_displayName(student), maxLines: 1, overflow: TextOverflow.ellipsis, style: GoogleFonts.plusJakartaSans(fontSize: 12, color: textPrimary))),
-                  Expanded(child: _rankBadge(qIndex >= 0 ? (qIndex + 1).toString() : '-', originalRank, qIndex >= 0 ? qIndex + 1 : null)),
-                  Expanded(child: Text(qIndex >= 0 ? _d(_globalStudentRanks[qIndex].globalScore) : '-', textAlign: TextAlign.center, style: GoogleFonts.plusJakartaSans(fontSize: 12))),
+                  SizedBox(
+                      width: 60,
+                      child: Text(originalRank.toString(),
+                          style: GoogleFonts.plusJakartaSans(
+                              fontSize: 12, color: textSecondary))),
+                  Expanded(
+                      flex: 3,
+                      child: Text(_displayName(student),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: GoogleFonts.plusJakartaSans(
+                              fontSize: 12, color: textPrimary))),
+                  Expanded(
+                      child: _rankBadge(
+                          qIndex >= 0 ? (qIndex + 1).toString() : '-',
+                          originalRank,
+                          qIndex >= 0 ? qIndex + 1 : null)),
+                  Expanded(
+                      child: Text(
+                          qIndex >= 0
+                              ? _d(_personalizedCollaborators[qIndex].score)
+                              : '-',
+                          textAlign: TextAlign.center,
+                          style: GoogleFonts.plusJakartaSans(fontSize: 12))),
                 ],
               );
             },
@@ -1239,7 +1311,8 @@ class _RecommendationWebLabScreenState extends State<RecommendationWebLabScreen>
                 : ListView.separated(
                     padding: const EdgeInsets.symmetric(vertical: 6),
                     itemCount: itemCount,
-                    separatorBuilder: (context, index) => const SizedBox(height: 4),
+                    separatorBuilder: (context, index) =>
+                        const SizedBox(height: 4),
                     itemBuilder: (context, index) {
                       final stripe = index.isEven
                           ? AppColors.primary.withValues(alpha: 0.035)
@@ -1268,27 +1341,31 @@ class _RecommendationWebLabScreenState extends State<RecommendationWebLabScreen>
   }
 
   Widget _rankBadge(String rankText, int originalRank, int? currentRank) {
-    if (currentRank == null) return Text(rankText, textAlign: TextAlign.center, style: GoogleFonts.plusJakartaSans(fontSize: 12));
+    if (currentRank == null) {
+      return Text(rankText,
+          textAlign: TextAlign.center,
+          style: GoogleFonts.plusJakartaSans(fontSize: 12));
+    }
     final diff = originalRank - currentRank;
-    final icon = diff > 0 ? Icons.arrow_upward_rounded : diff < 0 ? Icons.arrow_downward_rounded : Icons.remove_rounded;
-    final color = diff > 0 ? AppColors.success : diff < 0 ? AppColors.danger : Colors.grey;
+    final icon = diff > 0
+        ? Icons.arrow_upward_rounded
+        : diff < 0
+            ? Icons.arrow_downward_rounded
+            : Icons.remove_rounded;
+    final color = diff > 0
+        ? AppColors.success
+        : diff < 0
+            ? AppColors.danger
+            : Colors.grey;
     return Row(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
-        Text(rankText, style: GoogleFonts.plusJakartaSans(fontSize: 12, fontWeight: FontWeight.w700)),
+        Text(rankText,
+            style: GoogleFonts.plusJakartaSans(
+                fontSize: 12, fontWeight: FontWeight.w700)),
         const SizedBox(width: 4),
         Icon(icon, size: 12, color: color),
       ],
-    );
-  }
-
-  Widget _categoryChip(_LabCategory value, String label) {
-    final selected = _category == value;
-    return ChoiceChip(
-      selected: selected,
-      label: Text(label, style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w700, fontSize: 12, color: selected ? Colors.white : null)),
-      onSelected: (_) => setState(() => _category = value),
-      selectedColor: AppColors.primary,
     );
   }
 
@@ -1343,7 +1420,8 @@ class _ErrorState extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.error_outline_rounded, size: 48, color: AppColors.danger),
+            const Icon(Icons.error_outline_rounded,
+                size: 48, color: AppColors.danger),
             const SizedBox(height: 12),
             Text(
               message,
@@ -1364,22 +1442,31 @@ class _ErrorState extends StatelessWidget {
 }
 
 class _MetricPill extends StatelessWidget {
-  const _MetricPill({required this.label, required this.value});
+  const _MetricPill(
+      {required this.label, required this.value, this.dark = true});
 
   final String label;
   final String value;
+  final bool dark;
 
   @override
   Widget build(BuildContext context) {
+    final bg = dark
+        ? Colors.white.withValues(alpha: 0.16)
+        : AppColors.primary.withValues(alpha: 0.08);
+    final textColor = dark ? Colors.white : AppColors.primary;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.16),
+        color: bg,
         borderRadius: BorderRadius.circular(999),
+        border: dark
+            ? null
+            : Border.all(color: AppColors.primary.withValues(alpha: 0.20)),
       ),
       child: RichText(
         text: TextSpan(
-          style: GoogleFonts.plusJakartaSans(fontSize: 11, color: Colors.white),
+          style: GoogleFonts.plusJakartaSans(fontSize: 11, color: textColor),
           children: [
             TextSpan(
               text: '$label: ',
@@ -1454,42 +1541,51 @@ class _LabClusterScatterPlot extends StatelessWidget {
     required this.points,
     required this.assignments,
     required this.centroids,
+    required this.clusterNames,
   });
 
   final List<_StudentPoint> points;
   final Map<String, int> assignments;
   final List<_FeatureVector> centroids;
+  final List<String> clusterNames;
+
+  static const _clusterColors = <Color>[
+    Color(0xFF1F6FEB),
+    Color(0xFF0F9D58),
+    Color(0xFFE67E22),
+  ];
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Container(
-      height: 240,
-      padding: const EdgeInsets.all(10),
+      height: 260,
+      padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: AppColors.primary.withValues(alpha: 0.25)),
-        color: Colors.white,
+        border: Border.all(color: AppColors.primary.withValues(alpha: 0.20)),
+        color: isDark ? const Color(0xFF0D1524) : const Color(0xFFF8FBFF),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Text(
-                'Cluster spread (skills vs activity)',
-                style: GoogleFonts.plusJakartaSans(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.textPrimaryLight,
-                ),
-              ),
-              const Spacer(),
-              _legendDot(const Color(0xFF1F6FEB), 'C0'),
-              const SizedBox(width: 8),
-              _legendDot(const Color(0xFF0F9D58), 'C1'),
-              const SizedBox(width: 8),
-              _legendDot(const Color(0xFFE67E22), 'C2'),
-            ],
+          Text(
+            'Cluster spread — skills vs activity',
+            style: GoogleFonts.plusJakartaSans(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              color: isDark
+                  ? AppColors.textPrimaryDark
+                  : AppColors.textPrimaryLight,
+            ),
+          ),
+          const SizedBox(height: 5),
+          Wrap(
+            spacing: 10,
+            children: List.generate(
+              clusterNames.length.clamp(0, 3),
+              (i) => _legendDot(_clusterColors[i], clusterNames[i]),
+            ),
           ),
           const SizedBox(height: 6),
           Expanded(
@@ -1498,6 +1594,7 @@ class _LabClusterScatterPlot extends StatelessWidget {
                 points: points,
                 assignments: assignments,
                 centroids: centroids,
+                isDark: isDark,
               ),
               child: const SizedBox.expand(),
             ),
@@ -1516,12 +1613,13 @@ class _LabClusterScatterPlot extends StatelessWidget {
           height: 8,
           decoration: BoxDecoration(color: color, shape: BoxShape.circle),
         ),
-        const SizedBox(width: 3),
+        const SizedBox(width: 4),
         Text(
           label,
           style: GoogleFonts.plusJakartaSans(
             fontSize: 10,
-            color: AppColors.textSecondaryLight,
+            fontWeight: FontWeight.w600,
+            color: color,
           ),
         ),
       ],
@@ -1534,11 +1632,13 @@ class _LabClusterScatterPainter extends CustomPainter {
     required this.points,
     required this.assignments,
     required this.centroids,
+    this.isDark = false,
   });
 
   final List<_StudentPoint> points;
   final Map<String, int> assignments;
   final List<_FeatureVector> centroids;
+  final bool isDark;
 
   static const _clusterColors = <Color>[
     Color(0xFF1F6FEB),
@@ -1550,16 +1650,23 @@ class _LabClusterScatterPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final chart = Rect.fromLTWH(30, 8, size.width - 42, size.height - 30);
 
+    final axisColor =
+        isDark ? const Color(0xFF3D4F66) : const Color(0xFF9AA4B2);
+    final gridColor =
+        isDark ? const Color(0x1AFFFFFF) : const Color(0x1A0F172A);
+    final labelColor =
+        isDark ? const Color(0xFF8899AA) : const Color(0xFF5B6676);
+
     // Axes
     final axisPaint = Paint()
-      ..color = const Color(0xFF9AA4B2)
+      ..color = axisColor
       ..strokeWidth = 1;
     canvas.drawLine(chart.bottomLeft, chart.bottomRight, axisPaint);
     canvas.drawLine(chart.bottomLeft, chart.topLeft, axisPaint);
 
     // Grid lines
     final gridPaint = Paint()
-      ..color = const Color(0x1A0F172A)
+      ..color = gridColor
       ..strokeWidth = 1;
     for (var i = 1; i <= 4; i++) {
       final y = chart.bottom - chart.height * (i / 5);
@@ -1569,8 +1676,7 @@ class _LabClusterScatterPainter extends CustomPainter {
     // Data points
     for (final point in points) {
       final cluster = assignments[point.user.id] ?? 0;
-      final color =
-          _clusterColors[cluster.clamp(0, _clusterColors.length - 1)];
+      final color = _clusterColors[cluster.clamp(0, _clusterColors.length - 1)];
       final x =
           chart.left + point.vector.skillsDensity.clamp(0.0, 1.0) * chart.width;
       final y = chart.bottom -
@@ -1618,7 +1724,7 @@ class _LabClusterScatterPainter extends CustomPainter {
     final labelStyle = GoogleFonts.plusJakartaSans(
       fontSize: 10,
       fontWeight: FontWeight.w600,
-      color: const Color(0xFF5B6676),
+      color: labelColor,
     );
     final xPainter = TextPainter(
       text: TextSpan(text: 'Skills density →', style: labelStyle),
@@ -1638,5 +1744,6 @@ class _LabClusterScatterPainter extends CustomPainter {
   bool shouldRepaint(covariant _LabClusterScatterPainter old) =>
       old.points != points ||
       old.assignments != assignments ||
-      old.centroids != centroids;
+      old.centroids != centroids ||
+      old.isDark != isDark;
 }

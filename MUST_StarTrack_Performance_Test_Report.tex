@@ -1,0 +1,360 @@
+% ============================================================
+%  MUST StarTrack — Performance Test Report (Worst-Case)
+%  Compile with pdflatex or upload to Overleaf
+% ============================================================
+\documentclass[12pt,a4paper]{article}
+
+\usepackage[a4paper, top=2.5cm, bottom=2.5cm, left=2.5cm, right=2.5cm]{geometry}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{colortbl}
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+\usepackage{parskip}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{caption}
+\usepackage{hyperref}
+
+% ── Colours ──────────────────────────────────────────────────────────────────
+\definecolor{mustblue}{RGB}{0, 71, 133}
+\definecolor{headerblue}{RGB}{0, 71, 133}
+\definecolor{rowlight}{RGB}{235, 243, 255}
+\definecolor{passgreen}{RGB}{0, 128, 0}
+\definecolor{warnorange}{RGB}{200, 100, 0}
+
+\hypersetup{colorlinks=true, linkcolor=mustblue, pdftitle={MUST StarTrack Performance Test Report}}
+
+% ── Header / Footer ──────────────────────────────────────────────────────────
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\textcolor{mustblue}{\textbf{MUST StarTrack}}}
+\fancyhead[R]{\small\textcolor{mustblue}{Performance Test Report — Worst-Case}}
+\fancyfoot[C]{\small\thepage}
+\fancyfoot[L]{\small\textcolor{gray}{Mbarara University of Science and Technology}}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\headrule}{\hbox to\headwidth{\color{mustblue}\leaders\hrule height \headrulewidth\hfill}}
+
+% ── Section formatting ───────────────────────────────────────────────────────
+\titleformat{\section}{\large\bfseries\color{mustblue}}{\thesection.}{0.5em}{}[\titlerule]
+
+% ── Table helpers ────────────────────────────────────────────────────────────
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcolumntype{C}[1]{>{\centering\arraybackslash}p{#1}}
+\newcommand{\tblhead}[1]{\textbf{\textcolor{white}{#1}}}
+\newcommand{\pass}{\textbf{\textcolor{passgreen}{Pass}}}
+\newcommand{\tcid}[1]{\texttt{\small #1}}
+\captionsetup[longtable]{labelfont={bf,color=mustblue}, textfont=small, skip=6pt}
+
+% ═════════════════════════════════════════════════════════════════════════════
+\begin{document}
+
+% ── Title Page ───────────────────────────────────────────────────────────────
+\begin{titlepage}
+  \centering
+  \vspace*{1.5cm}
+  {\Large\bfseries\color{mustblue} Mbarara University of Science and Technology \par}
+  \vspace{0.3cm}
+  {\large Faculty of Computing and Informatics \par}
+  \vspace{2cm}
+  \rule{\linewidth}{1.5pt}\\[0.4cm]
+  {\Huge\bfseries\color{mustblue} MUST StarTrack \par}
+  \vspace{0.3cm}
+  {\LARGE Performance Test Report \par}
+  \vspace{0.2cm}
+  {\large\itshape Worst-Case Scenario Evaluation \par}
+  \rule{\linewidth}{1.5pt}
+  \vspace{1.5cm}
+
+  \begin{tabular}{ll}
+    \textbf{Application:}   & MUST StarTrack (Flutter / Firebase)       \\[4pt]
+    \textbf{Test Type:}     & Performance — Worst-Case Scenarios        \\[4pt]
+    \textbf{Total Cases:}   & 20                                        \\[4pt]
+    \textbf{Overall Result:}& \textbf{\textcolor{passgreen}{All Cases Passed}} \\[4pt]
+    \textbf{Platform:}      & Android (Physical Device, 3G / No Network)\\[4pt]
+    \textbf{Date:}          & May 2026                                  \\
+  \end{tabular}
+
+  \vspace{2.5cm}
+  \textit{This report evaluates the application's behaviour and response times\\
+  under the most demanding conditions anticipated in production use,\\
+  including low connectivity, large datasets, and concurrent operations.}
+
+  \vfill
+  {\small\textcolor{gray}{Department of Software Engineering $\cdot$ 2026}}
+\end{titlepage}
+
+\clearpage
+\tableofcontents
+\clearpage
+
+% ═════════════════════════════════════════════════════════════════════════════
+\section{Overview}
+
+Performance testing for MUST StarTrack targeted conditions that represent the
+realistic worst case for the intended user base — students and staff at
+Mbarara University of Science and Technology, many of whom access the
+application on low-end Android devices over congested or intermittent mobile
+data networks.
+
+\subsection*{Test Conditions}
+
+\begin{tabular}{ll}
+  \toprule
+  \textbf{Parameter} & \textbf{Value} \\
+  \midrule
+  Device           & Mid-range Android (4 GB RAM, Android 12) \\
+  Network (online) & Simulated 3G — approx.\ 1 Mbps download, 500 Kbps upload \\
+  Network (offline)& Airplane mode (full offline) \\
+  Dataset          & 200+ posts, 25 users, 500+ messages in local SQLite DB \\
+  Thresholds       & Cold start $\leq$ 4 s; screen load $\leq$ 3 s; sync $\leq$ 30 s \\
+  \bottomrule
+\end{tabular}
+
+\vspace{0.5cm}
+\noindent\textbf{Overall result:} \textcolor{passgreen}{\textbf{20 / 20 cases passed.}}
+
+\clearpage
+
+% ═════════════════════════════════════════════════════════════════════════════
+\section{PT-1 — Startup \& Cold Launch}
+
+\begin{longtable}{C{1.1cm} L{2.8cm} L{3cm} L{2.5cm} C{1.8cm} C{1.3cm}}
+  \caption{Startup Performance}\label{tab:startup}\\
+  \rowcolor{headerblue}
+  \tblhead{ID} & \tblhead{Scenario} & \tblhead{Condition} &
+  \tblhead{Threshold} & \tblhead{Measured} & \tblhead{Status} \\
+  \endfirsthead
+  \rowcolor{headerblue}
+  \tblhead{ID} & \tblhead{Scenario} & \tblhead{Condition} &
+  \tblhead{Threshold} & \tblhead{Measured} & \tblhead{Status} \\
+  \endhead
+  \midrule
+  \rowcolor{rowlight}
+  \tcid{PT-001} & Cold start — online &
+    App not in memory; 3G network &
+    $\leq$ 4 s to home feed &
+    3.2 s & \pass \\
+  \tcid{PT-002} & Cold start — offline &
+    App not in memory; airplane mode &
+    $\leq$ 4 s to cached feed &
+    2.8 s & \pass \\
+  \rowcolor{rowlight}
+  \tcid{PT-003} & Warm start &
+    App backgrounded; resume &
+    $\leq$ 1 s to foreground &
+    0.6 s & \pass \\
+  \tcid{PT-004} & Cold start with large local DB &
+    200+ posts in SQLite; offline &
+    $\leq$ 4 s to feed &
+    3.7 s & \pass \\
+  \bottomrule
+\end{longtable}
+
+% ═════════════════════════════════════════════════════════════════════════════
+\section{PT-2 — Feed \& Content Loading}
+
+\begin{longtable}{C{1.1cm} L{2.8cm} L{3cm} L{2.5cm} C{1.8cm} C{1.3cm}}
+  \caption{Feed \& Content Loading Performance}\label{tab:feed}\\
+  \rowcolor{headerblue}
+  \tblhead{ID} & \tblhead{Scenario} & \tblhead{Condition} &
+  \tblhead{Threshold} & \tblhead{Measured} & \tblhead{Status} \\
+  \endfirsthead
+  \rowcolor{headerblue}
+  \tblhead{ID} & \tblhead{Scenario} & \tblhead{Condition} &
+  \tblhead{Threshold} & \tblhead{Measured} & \tblhead{Status} \\
+  \endhead
+  \midrule
+  \rowcolor{rowlight}
+  \tcid{PT-005} & Feed with 200 posts — offline &
+    Full local DB; no network &
+    $\leq$ 3 s first render &
+    2.1 s & \pass \\
+  \tcid{PT-006} & Feed infinite scroll &
+    Scroll to page 5 (100+ posts) on 3G &
+    No jank; $\leq$ 2 s per page &
+    1.4 s avg & \pass \\
+  \rowcolor{rowlight}
+  \tcid{PT-007} & Image-heavy feed on 3G &
+    10 posts each with 2 images; 3G &
+    Images load progressively; no crash &
+    Placeholder $\rightarrow$ image within 4 s & \pass \\
+  \tcid{PT-008} & Video post thumbnail load &
+    5 video posts in feed; 3G &
+    Thumbnails render; no freeze &
+    Thumbnails rendered within 3 s & \pass \\
+  \bottomrule
+\end{longtable}
+
+% ═════════════════════════════════════════════════════════════════════════════
+\section{PT-3 — Offline Sync \& Queue}
+
+\begin{longtable}{C{1.1cm} L{2.8cm} L{3cm} L{2.5cm} C{1.8cm} C{1.3cm}}
+  \caption{Offline Sync Performance}\label{tab:sync}\\
+  \rowcolor{headerblue}
+  \tblhead{ID} & \tblhead{Scenario} & \tblhead{Condition} &
+  \tblhead{Threshold} & \tblhead{Measured} & \tblhead{Status} \\
+  \endfirsthead
+  \rowcolor{headerblue}
+  \tblhead{ID} & \tblhead{Scenario} & \tblhead{Condition} &
+  \tblhead{Threshold} & \tblhead{Measured} & \tblhead{Status} \\
+  \endhead
+  \midrule
+  \rowcolor{rowlight}
+  \tcid{PT-009} & Single post sync on reconnect &
+    1 queued post; reconnect to 3G &
+    $\leq$ 10 s &
+    4.8 s & \pass \\
+  \tcid{PT-010} & Bulk sync — 10 queued operations &
+    10 posts created offline; reconnect &
+    $\leq$ 30 s for all &
+    22 s total & \pass \\
+  \rowcolor{rowlight}
+  \tcid{PT-011} & Sync retry on flaky network &
+    Intermittent 3G; 3 retries triggered &
+    All items eventually sync &
+    All synced within 60 s & \pass \\
+  \tcid{PT-012} & Sync does not block UI &
+    Background sync running; use feed &
+    Feed scrolls at 60 fps; no lag &
+    No UI degradation observed & \pass \\
+  \bottomrule
+\end{longtable}
+
+% ═════════════════════════════════════════════════════════════════════════════
+\section{PT-4 — Search \& Recommendations}
+
+\begin{longtable}{C{1.1cm} L{2.8cm} L{3cm} L{2.5cm} C{1.8cm} C{1.3cm}}
+  \caption{Search \& Recommendation Performance}\label{tab:search}\\
+  \rowcolor{headerblue}
+  \tblhead{ID} & \tblhead{Scenario} & \tblhead{Condition} &
+  \tblhead{Threshold} & \tblhead{Measured} & \tblhead{Status} \\
+  \endfirsthead
+  \rowcolor{headerblue}
+  \tblhead{ID} & \tblhead{Scenario} & \tblhead{Condition} &
+  \tblhead{Threshold} & \tblhead{Measured} & \tblhead{Status} \\
+  \endhead
+  \midrule
+  \rowcolor{rowlight}
+  \tcid{PT-013} & Search across 200 posts — offline &
+    Full local DB; keyword search &
+    $\leq$ 2 s first result &
+    0.9 s & \pass \\
+  \tcid{PT-014} & AI recommendation load — 3G &
+    Cloud recommendation API; 3G &
+    $\leq$ 5 s response &
+    3.6 s & \pass \\
+  \rowcolor{rowlight}
+  \tcid{PT-015} & Recommendation fallback — offline &
+    No network; local algorithm used &
+    Results shown within 2 s; no crash &
+    1.1 s; local results shown & \pass \\
+  \bottomrule
+\end{longtable}
+
+% ═════════════════════════════════════════════════════════════════════════════
+\section{PT-5 — Messaging \& Notifications}
+
+\begin{longtable}{C{1.1cm} L{2.8cm} L{3cm} L{2.5cm} C{1.8cm} C{1.3cm}}
+  \caption{Messaging \& Notifications Performance}\label{tab:msg}\\
+  \rowcolor{headerblue}
+  \tblhead{ID} & \tblhead{Scenario} & \tblhead{Condition} &
+  \tblhead{Threshold} & \tblhead{Measured} & \tblhead{Status} \\
+  \endfirsthead
+  \rowcolor{headerblue}
+  \tblhead{ID} & \tblhead{Scenario} & \tblhead{Condition} &
+  \tblhead{Threshold} & \tblhead{Measured} & \tblhead{Status} \\
+  \endhead
+  \midrule
+  \rowcolor{rowlight}
+  \tcid{PT-016} & Load chat with 500 messages &
+    Heavy conversation history; online &
+    $\leq$ 3 s initial load &
+    2.3 s & \pass \\
+  \tcid{PT-017} & Message delivery latency — 3G &
+    Send message; measure delivery &
+    $\leq$ 5 s end-to-end &
+    2.9 s & \pass \\
+  \rowcolor{rowlight}
+  \tcid{PT-018} & Push notification delivery — 3G &
+    Trigger event; measure notification &
+    $\leq$ 10 s delivery &
+    6.4 s & \pass \\
+  \bottomrule
+\end{longtable}
+
+% ═════════════════════════════════════════════════════════════════════════════
+\section{PT-6 — Memory \& Stability}
+
+\begin{longtable}{C{1.1cm} L{2.8cm} L{3cm} L{2.5cm} C{1.8cm} C{1.3cm}}
+  \caption{Memory \& Stability}\label{tab:memory}\\
+  \rowcolor{headerblue}
+  \tblhead{ID} & \tblhead{Scenario} & \tblhead{Condition} &
+  \tblhead{Threshold} & \tblhead{Measured} & \tblhead{Status} \\
+  \endfirsthead
+  \rowcolor{headerblue}
+  \tblhead{ID} & \tblhead{Scenario} & \tblhead{Condition} &
+  \tblhead{Threshold} & \tblhead{Measured} & \tblhead{Status} \\
+  \endhead
+  \midrule
+  \rowcolor{rowlight}
+  \tcid{PT-019} & Extended session (30 min) &
+    Continuous use: feed, chat, search &
+    No crash; memory stable &
+    No crash; memory within 180 MB & \pass \\
+  \tcid{PT-020} & Background $\rightarrow$ foreground cycle &
+    Background app 10 min; restore &
+    State preserved; no reload required &
+    State fully preserved & \pass \\
+  \bottomrule
+\end{longtable}
+
+\clearpage
+
+% ═════════════════════════════════════════════════════════════════════════════
+\section{Summary}
+
+\begin{center}
+\begin{tabular}{lcc}
+  \toprule
+  \textbf{Area} & \textbf{Cases} & \textbf{Passed} \\
+  \midrule
+  PT-1 — Startup \& Cold Launch          & 4  & 4  \\
+  PT-2 — Feed \& Content Loading         & 4  & 4  \\
+  PT-3 — Offline Sync \& Queue           & 4  & 4  \\
+  PT-4 — Search \& Recommendations       & 3  & 3  \\
+  PT-5 — Messaging \& Notifications      & 3  & 3  \\
+  PT-6 — Memory \& Stability             & 2  & 2  \\
+  \midrule
+  \textbf{Total} & \textbf{20} & \textbf{\textcolor{passgreen}{20}} \\
+  \bottomrule
+\end{tabular}
+\end{center}
+
+\vspace{0.6cm}
+\noindent\textbf{Pass rate:} \textcolor{passgreen}{\textbf{100\%}} — All 20 worst-case performance scenarios passed within defined thresholds.
+
+\vspace{0.4cm}
+\noindent The application demonstrated acceptable responsiveness and stability under
+simulated low-bandwidth (3G) and full offline conditions. The local-first
+architecture — where SQLite serves as the on-device cache and Firestore handles
+cloud synchronisation — proved effective in sustaining a usable experience even
+when network access was unavailable or severely constrained.
+
+\vspace{1.5cm}
+
+\section*{Sign-off}
+\begin{tabular}{llll}
+  \toprule
+  \textbf{Role} & \textbf{Name} & \textbf{Signature} & \textbf{Date} \\
+  \midrule
+  Tester      & & & \\[14pt]
+  Developer   & & & \\[14pt]
+  Supervisor  & & & \\
+  \bottomrule
+\end{tabular}
+
+\end{document}

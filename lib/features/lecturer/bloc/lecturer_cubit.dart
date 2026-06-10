@@ -15,6 +15,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../data/local/dao/post_dao.dart';
 import '../../../data/local/dao/post_join_dao.dart';
 import '../../../data/local/dao/recommendation_log_dao.dart';
+import '../../../data/local/dao/lecturer_student_rating_dao.dart';
 import '../../../data/local/dao/user_dao.dart';
 import '../../../data/models/post_model.dart';
 import '../../../data/models/user_model.dart';
@@ -99,18 +100,16 @@ class StudentSearchLoaded extends LecturerState {
 }
 
 class StudentRankingLoaded extends LecturerState {
-  final List<UserModel> students;
-  final String sortBy; // 'fit' | 'streak' | 'posts' | 'collabs' | 'followers'
-  final Map<String, double> aiScores;
+  final List<LecturerRatedStudent> ratedStudents;
+  final String query;
 
   const StudentRankingLoaded({
-    required this.students,
-    this.sortBy = 'fit',
-    this.aiScores = const {},
+    required this.ratedStudents,
+    this.query = '',
   });
 
   @override
-  List<Object?> get props => [students, sortBy, aiScores];
+  List<Object?> get props => [ratedStudents, query];
 }
 
 class LecturerError extends LecturerState {
@@ -128,6 +127,8 @@ class LecturerCubit extends Cubit<LecturerState> {
   final UserDao _userDao;
   final RecommenderService _recommenderService;
   final RecommendationLogDao? _recLogDao;
+  final LecturerStudentRatingDao? _ratingDao;
+  final ValueNotifier<int>? _ratingVersionNotifier;
 
   LecturerCubit({
     required PostDao postDao,
@@ -135,11 +136,15 @@ class LecturerCubit extends Cubit<LecturerState> {
     required UserDao userDao,
     required RecommenderService recommenderService,
     RecommendationLogDao? recLogDao,
+    LecturerStudentRatingDao? ratingDao,
+    ValueNotifier<int>? ratingVersionNotifier,
   })  : _postDao = postDao,
         _postJoinDao = postJoinDao,
         _userDao = userDao,
         _recommenderService = recommenderService,
         _recLogDao = recLogDao,
+        _ratingDao = ratingDao,
+        _ratingVersionNotifier = ratingVersionNotifier,
         super(const LecturerInitial());
 
   // ── Dashboard ─────────────────────────────────────────────────────────────
@@ -216,8 +221,8 @@ class LecturerCubit extends Cubit<LecturerState> {
                 ))
             .toList();
         _recLogDao.insertBatch(entries).catchError(
-          (e) => debugPrint('[LecturerCubit] rec log failed: $e'),
-        );
+              (e) => debugPrint('[LecturerCubit] rec log failed: $e'),
+            );
       }
 
       emit(ApplicantsLoaded(
@@ -261,49 +266,59 @@ class LecturerCubit extends Cubit<LecturerState> {
 
   // ── Student ranking ───────────────────────────────────────────────────────
 
-  Future<void> loadRanking({String sortBy = 'fit'}) async {
-    emit(const LecturerLoading());
+  Future<void> rateStudent({
+    required String lecturerId,
+    required String studentId,
+    required int stars,
+    String? note,
+  }) async {
+    final ratingDao = _ratingDao;
+    if (ratingDao == null) {
+      throw StateError('Lecturer rating storage is not available.');
+    }
+    final saved = await ratingDao.upsertRating(
+      lecturerId: lecturerId,
+      studentId: studentId,
+      stars: stars,
+      note: note,
+    );
+    // Optimistically update the visible ranking list so the UI reflects the
+    // change instantly — no full DB reload needed.
+    final current = state;
+    if (current is StudentRankingLoaded) {
+      final updated = current.ratedStudents.map((entry) {
+        if (entry.rating.studentId == studentId) {
+          return LecturerRatedStudent(student: entry.student, rating: saved);
+        }
+        return entry;
+      }).toList(growable: false);
+      emit(StudentRankingLoaded(ratedStudents: updated, query: current.query));
+    }
+    // Notify the global ranking screen to re-rank with fresh DAO data.
+    final notifier = _ratingVersionNotifier;
+    if (notifier != null) notifier.value = notifier.value + 1;
+  }
+
+  Future<void> loadRanking({
+    required String lecturerId,
+    String query = '',
+  }) async {
+    // Only show a blocking spinner when the list is empty. Avoids a visible
+    // flash when silently refreshing after an edit.
+    if (state is! StudentRankingLoaded) emit(const LecturerLoading());
     try {
-      // Fetch all active students (broad search with empty query returns all)
-      final students = await _userDao.searchUsers(
-        query: '',
-        pageSize: 100,
-      );
-
-      // Sort locally based on profile metrics
-      final sorted = List<UserModel>.from(students);
-      final aiScores = <String, double>{};
-      if (sortBy == 'fit') {
-        for (final student in sorted) {
-          aiScores[student.id] = _recommenderService.computeGlobalStudentScore(student);
-        }
+      final ratingDao = _ratingDao;
+      if (ratingDao == null) {
+        emit(const StudentRankingLoaded(ratedStudents: []));
+        return;
       }
-      sorted.sort((a, b) {
-        final ap = a.profile;
-        final bp = b.profile;
-        if (ap == null && bp == null) return 0;
-        if (ap == null) return 1;
-        if (bp == null) return -1;
-
-        switch (sortBy) {
-          case 'fit':
-            return (aiScores[b.id] ?? 0).compareTo(aiScores[a.id] ?? 0);
-          case 'posts':
-            return bp.totalPosts.compareTo(ap.totalPosts);
-          case 'collabs':
-            return bp.totalCollabs.compareTo(ap.totalCollabs);
-          case 'followers':
-            return bp.totalFollowers.compareTo(ap.totalFollowers);
-          case 'streak':
-          default:
-            return bp.activityStreak.compareTo(ap.activityStreak);
-        }
-      });
-
+      final rated = await ratingDao.getRatedStudentsForLecturer(
+        lecturerId,
+        query: query,
+      );
       emit(StudentRankingLoaded(
-        students: sorted,
-        sortBy: sortBy,
-        aiScores: aiScores,
+        ratedStudents: rated,
+        query: query,
       ));
     } catch (e) {
       emit(LecturerError('Failed to load rankings: $e'));

@@ -501,11 +501,12 @@ class _GoogleGLogoPainter extends CustomPainter {
       );
     }
 
-    // Canonical Google G ring segments.
-    arc(const Color(0xFFEA4335), 300, 118); // red
-    arc(const Color(0xFFFBBC05), 60, 78); // yellow
-    arc(const Color(0xFF34A853), 140, 92); // green
-    arc(const Color(0xFF4285F4), 234, 118); // blue
+    // Google-style G ring segments: red top, yellow left, green bottom,
+    // blue right. Canvas angles increase clockwise from the right edge.
+    arc(const Color(0xFFEA4335), 205, 100); // red
+    arc(const Color(0xFFFBBC05), 140, 65); // yellow
+    arc(const Color(0xFF34A853), 45, 95); // green
+    arc(const Color(0xFF4285F4), 305, 100); // blue
 
     // Strong blue crossbar so the glyph clearly reads as "G".
     final barPaint = Paint()
@@ -513,9 +514,9 @@ class _GoogleGLogoPainter extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeWidth = stroke
       ..strokeCap = StrokeCap.butt;
-    final barY = center.dy - stroke * 0.04;
+    final barY = center.dy;
     canvas.drawLine(
-      Offset(center.dx - stroke * 0.05, barY),
+      Offset(center.dx, barY),
       Offset(center.dx + radius + stroke / 2, barY),
       barPaint,
     );

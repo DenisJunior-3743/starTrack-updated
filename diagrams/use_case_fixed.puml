@@ -1,0 +1,64 @@
+@startuml MUST_StarTrack_UseCase
+skinparam shadowing false
+skinparam defaultFontName Segoe UI
+skinparam padding 12
+skinparam nodesep 40
+skinparam ranksep 120
+left to right direction
+
+title Use Case Diagram - MUST StarTrack
+
+actor Student as stu
+
+rectangle "MUST StarTrack System" {
+  usecase "Register / Login" as UC1
+  usecase "Manage Profile" as UC2
+  usecase "Create and Manage Posts" as UC3
+  usecase "Discover People and Content" as UC4
+  usecase "Apply to Opportunities" as UC5
+  usecase "Send Collaboration Requests" as UC6
+  usecase "Create and Manage Groups" as UC7
+  usecase "Send and Receive Messages" as UC8
+  usecase "View Notifications" as UC9
+  usecase "Get AI Recommendations" as UC10
+  usecase "Use Chatbot Assistant" as UC11
+
+  usecase "Manage Opportunities" as UC12
+  usecase "Review and Rank Applicants" as UC13
+  usecase "Advanced Candidate Search" as UC14
+
+  usecase "Moderate Content and Users" as UC15
+  usecase "Manage Academic Data" as UC16
+  usecase "View Analytics and Reports" as UC17
+}
+
+actor Lecturer as lec
+actor Admin as adm
+
+stu --> UC1
+stu --> UC2
+stu --> UC3
+stu --> UC4
+stu --> UC5
+stu --> UC6
+stu --> UC7
+stu --> UC8
+stu --> UC9
+stu --> UC10
+stu --> UC11
+
+lec --> UC12
+lec --> UC13
+lec --> UC14
+lec --> UC4
+lec --> UC8
+lec --> UC9
+lec --> UC11
+
+adm --> UC15
+adm --> UC16
+adm --> UC17
+adm --> UC9
+adm --> UC11
+
+@enduml

@@ -143,6 +143,42 @@ class PostDao {
     );
   }
 
+  Future<void> deleteFollowRelationship({
+    required String followerId,
+    required String followeeId,
+  }) async {
+    final db = await _db.database;
+    await db.delete(
+      DatabaseSchema.tableFollows,
+      where: 'follower_id = ? AND followee_id = ?',
+      whereArgs: [followerId, followeeId],
+    );
+  }
+
+  Future<void> updateAuthorFollowState({
+    required String authorId,
+    required bool isFollowingAuthor,
+  }) async {
+    final db = await _db.database;
+    final rawMap = <String, Object?>{
+      'is_following_author': isFollowingAuthor ? 1 : 0,
+      'updated_at': DateTime.now().toIso8601String(),
+      'sync_status': 0,
+    };
+    final map = await _filterToExistingColumns(
+      db,
+      DatabaseSchema.tablePosts,
+      rawMap,
+    );
+    if (map.isEmpty) return;
+    await db.update(
+      DatabaseSchema.tablePosts,
+      map,
+      where: 'author_id = ?',
+      whereArgs: [authorId],
+    );
+  }
+
   Future<Set<String>> getFollowedUserIds(String followerId) async {
     final db = await _db.database;
     final rows = await db.query(

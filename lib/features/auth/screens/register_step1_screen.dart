@@ -68,6 +68,8 @@ class _RegisterStep1ScreenState extends State<RegisterStep1Screen> {
 
   @override
   Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return BlocProvider.value(
       value: sl<AuthCubit>(),
       child: Builder(builder: (ctx) {
@@ -77,24 +79,32 @@ class _RegisterStep1ScreenState extends State<RegisterStep1Screen> {
             leading: BackButton(onPressed: () => ctx.pop()),
           ),
           body: Container(
-            decoration: const BoxDecoration(
+            decoration: BoxDecoration(
               gradient: LinearGradient(
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
-                colors: [Color(0xFFF8FBFF), Color(0xFFECF3FF)],
+                colors: isDark
+                    ? [colorScheme.surface, colorScheme.surface]
+                    : [colorScheme.surface, colorScheme.surface],
               ),
             ),
             child: Stack(
               children: [
-                const Positioned(
+                Positioned(
                   top: -80,
                   right: -70,
-                  child: _GlowBlob(size: 220, color: Color(0x332563EB)),
+                  child: _GlowBlob(
+                    size: 220,
+                    color: colorScheme.primary.withValues(alpha: isDark ? 0.18 : 0.20),
+                  ),
                 ),
-                const Positioned(
+                Positioned(
                   bottom: -90,
                   left: -85,
-                  child: _GlowBlob(size: 250, color: Color(0x221152D4)),
+                  child: _GlowBlob(
+                    size: 250,
+                    color: colorScheme.secondary.withValues(alpha: isDark ? 0.13 : 0.14),
+                  ),
                 ),
                 Form(
             key: _formKey,
@@ -103,99 +113,181 @@ class _RegisterStep1ScreenState extends State<RegisterStep1Screen> {
                 // Sticky progress stepper
                 const ProgressStepper(currentStep: 1),
 
-                // Scrollable form
                 Expanded(
                   child: SingleChildScrollView(
-                    padding: const EdgeInsets.all(AppDimensions.spacingMd),
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        // Step heading
-                        Text('Your Profile',
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 24, fontWeight: FontWeight.w700,
-                            color: AppColors.textPrimaryLight, letterSpacing: -0.3,
-                          )),
-                        const SizedBox(height: 4),
-                        Text('Tell us about yourself',
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 14, color: AppColors.textSecondaryLight)),
-                        const SizedBox(height: 24),
-
-                        // 
-                        StTextField(
-                          label: AppStrings.fullName,
-                          hint: 'Enter your legal full name',
-                          controller: _nameCtrl,
-                          prefixIcon: const Icon(Icons.person_outline_rounded),
-                          textInputAction: TextInputAction.next,
-                          validator: (v) => MustValidators.validateRequired(v, AppStrings.fullName),
-                        ),
-                        const SizedBox(height: AppDimensions.spacingMd),
-
-                        // 
-                        Row(
-                          children: [
-                            Expanded(
-                              child: StDropdown<String>(
-                                label: AppStrings.gender,
-                                value: _selectedGender,
-                                hint: 'Select',
-                                items: _genders.map((g) => DropdownMenuItem(
-                                  value: g, child: Text(g),
-                                )).toList(),
-                                onChanged: (v) => setState(() => _selectedGender = v),
-                              ),
+                        // Step hero
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(18),
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: [colorScheme.primary, colorScheme.secondary],
                             ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: StTextField(
-                                label: AppStrings.phone,
-                                hint: '+256 7XX XXX XXX',
-                                controller: _phoneCtrl,
-                                keyboardType: TextInputType.phone,
-                                prefixIcon: const Icon(Icons.phone_outlined),
-                                  autovalidateMode: AutovalidateMode.onUserInteraction,
-                                  inputFormatters: [
-                                    FilteringTextInputFormatter.digitsOnly,
-                                    LengthLimitingTextInputFormatter(10),
-                                  ],
-                                  validator: (v) {
-                                    if (v == null || v.isEmpty) return 'Phone number is required';
-                                    if (!v.startsWith('07')) return 'Must start with 07';
-                                    if (v.length < 10) return 'Must be exactly 10 digits';
-                                    return null;
-                                  },
+                            borderRadius:
+                                BorderRadius.circular(AppDimensions.radiusLg),
+                            boxShadow: [
+                              BoxShadow(
+                                color: AppColors.primary.withValues(alpha: 0.26),
+                                blurRadius: 18,
+                                offset: const Offset(0, 6),
                               ),
+                            ],
+                          ),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 46,
+                                height: 46,
+                                decoration: BoxDecoration(
+                                  color: colorScheme.onPrimary.withValues(alpha: 0.20),
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: Icon(Icons.person_outline_rounded,
+                                    color: colorScheme.onPrimary, size: 24),
+                              ),
+                              const SizedBox(width: 14),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text('Your Profile',
+                                        style: GoogleFonts.spaceGrotesk(
+                                            fontSize: 18,
+                                            fontWeight: FontWeight.w800,
+                                        color: colorScheme.onPrimary,
+                                            letterSpacing: -0.3)),
+                                    const SizedBox(height: 3),
+                                    Text('Tell us about yourself',
+                                        style: GoogleFonts.plusJakartaSans(
+                                            fontSize: 12.5,
+                                        color: colorScheme.onPrimary
+                                                .withValues(alpha: 0.80))),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 20),
+
+                        // Fields card
+                        Container(
+                          decoration: BoxDecoration(
+                            color: colorScheme.surface,
+                            borderRadius:
+                                BorderRadius.circular(AppDimensions.radiusLg),
+                            border: Border.all(
+                                color: colorScheme.outline.withValues(alpha: 0.20)),
+                            boxShadow: [
+                              BoxShadow(
+                                color: colorScheme.primary.withValues(alpha: isDark ? 0.14 : 0.08),
+                                blurRadius: 16,
+                                offset: const Offset(0, 4),
+                              ),
+                            ],
+                          ),
+                          padding: const EdgeInsets.all(18),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              StTextField(
+                                label: AppStrings.fullName,
+                                hint: 'Enter your legal full name',
+                                controller: _nameCtrl,
+                                prefixIcon:
+                                    const Icon(Icons.person_outline_rounded),
+                                textInputAction: TextInputAction.next,
+                                validator: (v) =>
+                                    MustValidators.validateRequired(
+                                        v, AppStrings.fullName),
+                              ),
+                              const SizedBox(height: AppDimensions.spacingMd),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: StDropdown<String>(
+                                      label: AppStrings.gender,
+                                      value: _selectedGender,
+                                      hint: 'Select',
+                                      items: _genders
+                                          .map((g) => DropdownMenuItem(
+                                              value: g, child: Text(g)))
+                                          .toList(),
+                                      onChanged: (v) =>
+                                          setState(() => _selectedGender = v),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: StTextField(
+                                      label: AppStrings.phone,
+                                      hint: '+256 7XX XXX XXX',
+                                      controller: _phoneCtrl,
+                                      keyboardType: TextInputType.phone,
+                                      prefixIcon:
+                                          const Icon(Icons.phone_outlined),
+                                      autovalidateMode:
+                                          AutovalidateMode.onUserInteraction,
+                                      inputFormatters: [
+                                        FilteringTextInputFormatter.digitsOnly,
+                                        LengthLimitingTextInputFormatter(10),
+                                      ],
+                                      validator: (v) {
+                                        if (v == null || v.isEmpty) {
+                                          return 'Phone is required';
+                                        }
+                                        if (!v.startsWith('07')) {
+                                          return 'Must start with 07';
+                                        }
+                                        if (v.length < 10) {
+                                          return 'Must be 10 digits';
+                                        }
+                                        return null;
+                                      },
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: AppDimensions.spacingMd),
+                              StTextField(
+                                label: AppStrings.biography,
+                                hint:
+                                    'Tell us about yourself, interests and goals...',
+                                controller: _bioCtrl,
+                                maxLines: 4,
+                                textInputAction: TextInputAction.newline,
+                              ),
+                              const SizedBox(height: AppDimensions.spacingMd),
+                              SkillChipInput(
+                                initialSkills: _skills,
+                                onChanged: (s) => setState(() => _skills = s),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(Icons.lock_outline_rounded,
+                              size: 13,
+                              color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.70)),
+                            const SizedBox(width: 6),
+                            Text(
+                              'Data handled per MUST StarTrack privacy guidelines.',
+                              style: GoogleFonts.plusJakartaSans(
+                                  fontSize: 11,
+                                  color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.70)),
                             ),
                           ],
                         ),
-                        const SizedBox(height: AppDimensions.spacingMd),
-
-                        // 
-                        StTextField(
-                          label: AppStrings.biography,
-                          hint: 'Tell us about yourself, your interests and goals...',
-                          controller: _bioCtrl,
-                          maxLines: 4,
-                          textInputAction: TextInputAction.newline,
-                        ),
-                        const SizedBox(height: AppDimensions.spacingMd),
-
-                        SkillChipInput(
-                          initialSkills: _skills,
-                          onChanged: (s) => setState(() => _skills = s),
-                        ),
-
-                        // Privacy note
-                        const SizedBox(height: 16),
-                        Text(
-                          'All data is securely handled according to MUST StarTrack privacy guidelines.',
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 11, color: AppColors.textSecondaryLight),
-                          textAlign: TextAlign.center,
-                        ),
-                        const SizedBox(height: 100), // space for sticky footer
+                        const SizedBox(height: 100),
                       ],
                     ),
                   ),
@@ -293,12 +385,12 @@ class _StickyFooter extends StatelessWidget {
                   onPressed: isLoading ? null : onNext,
                   iconAlignment: IconAlignment.end,
                   icon: isLoading
-                      ? const SizedBox(
+                      ? SizedBox(
                           width: 18,
                           height: 18,
                           child: CircularProgressIndicator(
                             strokeWidth: 2,
-                            color: Colors.white,
+                            color: Theme.of(context).colorScheme.onPrimary,
                           ),
                         )
                       : const Icon(Icons.arrow_forward_rounded, size: 18),
@@ -310,11 +402,11 @@ class _StickyFooter extends StatelessWidget {
                     ),
                   ),
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF2E7D32),
-                    foregroundColor: Colors.white,
+                    backgroundColor: Theme.of(context).colorScheme.primary,
+                    foregroundColor: Theme.of(context).colorScheme.onPrimary,
                     disabledBackgroundColor:
-                        const Color(0xFF2E7D32).withValues(alpha: 0.45),
-                    disabledForegroundColor: Colors.white.withValues(alpha: 0.75),
+                        Theme.of(context).colorScheme.primary.withValues(alpha: 0.45),
+                    disabledForegroundColor: Theme.of(context).colorScheme.onPrimary.withValues(alpha: 0.75),
                     shape: RoundedRectangleBorder(
                       borderRadius:
                           BorderRadius.circular(AppDimensions.radiusMd),

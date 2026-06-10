@@ -123,6 +123,7 @@ class RecommenderService {
     required UserModel user,
     required List<PostModel> candidates,
     Set<String> recentlyViewedCategories = const {},
+    Set<String> recentlyViewedFaculties = const {},
     Set<String> recentSearchTerms = const {},
   }) {
     final userSkills =
@@ -132,6 +133,10 @@ class RecommenderService {
     final userProgram = user.profile?.programName?.trim().toLowerCase();
     final normalizedSearchTerms = _normalizeTerms(recentSearchTerms);
     final normalizedRecentCategories = recentlyViewedCategories
+        .map((e) => e.trim().toLowerCase())
+        .where((e) => e.isNotEmpty)
+        .toSet();
+    final normalizedRecentFaculties = recentlyViewedFaculties
         .map((e) => e.trim().toLowerCase())
         .where((e) => e.isNotEmpty)
         .toSet();
@@ -172,6 +177,15 @@ class RecommenderService {
       breakdown['category_signal'] = categorySignal;
       if (categorySignal > 0) reasons.add('recent_category_behavior');
 
+      final exploredFacultySignal = (post.faculty != null &&
+              normalizedRecentFaculties
+                  .contains(post.faculty!.trim().toLowerCase()) &&
+              post.faculty!.trim().toLowerCase() != userFaculty)
+          ? 1.0
+          : 0.0;
+      breakdown['explored_faculty_signal'] = exploredFacultySignal;
+      if (exploredFacultySignal > 0) reasons.add('explored_faculty_behavior');
+
       final searchSignal =
           _matchesPostSearchIntent(post, normalizedSearchTerms) ? 1.0 : 0.0;
       breakdown['search_signal'] = searchSignal;
@@ -189,14 +203,16 @@ class RecommenderService {
       final eligibilityScore = ((0.28 * skillSignal) +
               (0.15 * facultySignal) +
               (0.10 * programSignal) +
-              (0.20 * categorySignal) +
-              (0.17 * searchSignal) +
+              (0.17 * categorySignal) +
+              (0.10 * exploredFacultySignal) +
+              (0.14 * searchSignal) +
               (0.05 * engagementSignal) +
               (0.05 * freshnessSignal))
           .clamp(0.0, 1.0)
           .toDouble();
 
-      final hasBehaviorHit = categorySignal > 0 || searchSignal > 0;
+      final hasBehaviorHit =
+          categorySignal > 0 || exploredFacultySignal > 0 || searchSignal > 0;
       final isEligible = eligibilityScore >= 0.36 || hasBehaviorHit;
       if (isEligible) reasons.add('queue_eligible');
 
@@ -218,6 +234,7 @@ class RecommenderService {
     required List<PostModel> candidates,
     SkillPatternResult? skillPatterns,
     Set<String> recentlyViewedCategories = const {},
+    Set<String> recentlyViewedFaculties = const {},
     Set<String> recentSearchTerms = const {},
     Map<String, double> lecturerRatingsByPost = const {},
     Map<String, double> studentRatingsByPost = const {},
@@ -230,6 +247,10 @@ class RecommenderService {
     final userProgram = user.profile?.programName?.trim().toLowerCase();
     final normalizedSearchTerms = _normalizeTerms(recentSearchTerms);
     final normalizedRecentCategories = recentlyViewedCategories
+        .map((e) => e.trim().toLowerCase())
+        .where((e) => e.isNotEmpty)
+        .toSet();
+    final normalizedRecentFaculties = recentlyViewedFaculties
         .map((e) => e.trim().toLowerCase())
         .where((e) => e.isNotEmpty)
         .toSet();
@@ -261,6 +282,8 @@ class RecommenderService {
         post: post,
         searchTerms: normalizedSearchTerms,
         recentCategories: normalizedRecentCategories,
+        recentFaculties: normalizedRecentFaculties,
+        userFaculty: userFaculty,
         reasons: reasons,
       );
       breakdown['behavioral_relevance'] = behavioralRelevance;
@@ -359,6 +382,7 @@ class RecommenderService {
     required List<PostModel> candidates,
     SkillPatternResult? skillPatterns,
     Set<String> recentlyViewedCategories = const {},
+    Set<String> recentlyViewedFaculties = const {},
     Set<String> recentSearchTerms = const {},
     Map<String, double> lecturerRatingsByPost = const {},
     Map<String, double> studentRatingsByPost = const {},
@@ -370,6 +394,7 @@ class RecommenderService {
       candidates: candidates,
       skillPatterns: skillPatterns,
       recentlyViewedCategories: recentlyViewedCategories,
+      recentlyViewedFaculties: recentlyViewedFaculties,
       recentSearchTerms: recentSearchTerms,
       lecturerRatingsByPost: lecturerRatingsByPost,
       studentRatingsByPost: studentRatingsByPost,
@@ -384,6 +409,7 @@ class RecommenderService {
     required List<PostModel> candidates,
     SkillPatternResult? skillPatterns,
     Set<String> recentlyViewedCategories = const {},
+    Set<String> recentlyViewedFaculties = const {},
     Set<String> recentSearchTerms = const {},
     Map<String, double> lecturerRatingsByPost = const {},
     Map<String, double> studentRatingsByPost = const {},
@@ -395,6 +421,7 @@ class RecommenderService {
       candidates: candidates,
       skillPatterns: skillPatterns,
       recentlyViewedCategories: recentlyViewedCategories,
+      recentlyViewedFaculties: recentlyViewedFaculties,
       recentSearchTerms: recentSearchTerms,
       lecturerRatingsByPost: lecturerRatingsByPost,
       studentRatingsByPost: studentRatingsByPost,
@@ -445,6 +472,7 @@ class RecommenderService {
           'skills': user.profile?.skills ?? const <String>[],
           'recentSearchTerms': recentSearchTerms.toList(),
           'recentCategories': recentlyViewedCategories.toList(),
+          'recentFaculties': recentlyViewedFaculties.toList(),
         },
         posts: top
             .map((e) => {
@@ -637,29 +665,47 @@ class RecommenderService {
   List<RecommendedUser> rankCollaborators({
     required UserModel currentUser,
     required List<UserModel> candidates,
+    SkillPatternResult? skillPatterns,
     Set<String> excludedUserIds = const {},
     Set<String> recentSearchTerms = const {},
   }) {
-    final currentSkills =
-        currentUser.profile?.skills.map((e) => e.toLowerCase()).toSet() ??
-            const <String>{};
-    final currentFaculty = currentUser.profile?.faculty?.toLowerCase();
-    final currentProgram = currentUser.profile?.programName?.toLowerCase();
+    final currentSkills = currentUser.profile?.skills
+            .map(_normalizeSkillToken)
+            .where((skill) => skill.isNotEmpty)
+            .toSet() ??
+        const <String>{};
+    final normalizedCurrentFaculty =
+        _normalizeSkillToken(currentUser.profile?.faculty ?? '');
+    final normalizedCurrentProgram =
+        _normalizeSkillToken(currentUser.profile?.programName ?? '');
+    final currentFaculty =
+        normalizedCurrentFaculty.isEmpty ? null : normalizedCurrentFaculty;
+    final currentProgram =
+        normalizedCurrentProgram.isEmpty ? null : normalizedCurrentProgram;
     final normalizedSearchTerms = _normalizeTerms(recentSearchTerms);
 
-    final ranked = candidates.where((candidate) {
+    final eligibleCandidates = candidates.where((candidate) {
       if (candidate.id == currentUser.id) return false;
       if (excludedUserIds.contains(candidate.id)) return false;
       if (!candidate.isStudent || !candidate.isActive) return false;
       return candidate.profile != null;
-    }).map((candidate) {
+    }).toList(growable: false);
+    final candidateSkillsByUser = {
+      for (final candidate in eligibleCandidates)
+        candidate.id: candidate.profile?.skills
+                .map(_normalizeSkillToken)
+                .where((skill) => skill.isNotEmpty)
+                .toSet() ??
+            const <String>{},
+    };
+
+    final ranked = eligibleCandidates.map((candidate) {
       final reasons = <String>[];
       final missingFields = <String>[];
       final breakdown = <String, double>{};
 
       final candidateSkills =
-          candidate.profile?.skills.map((e) => e.toLowerCase()).toSet() ??
-              const <String>{};
+          candidateSkillsByUser[candidate.id] ?? const <String>{};
       final sharedSkills = currentSkills.intersection(candidateSkills).toList();
       final complementarySkills =
           candidateSkills.difference(currentSkills).take(4).toList();
@@ -685,8 +731,33 @@ class RecommenderService {
       );
       breakdown['behavioral_relevance'] = behavioralRelevance;
 
-      breakdown['cluster_affinity'] = 0.0;
-      missingFields.add('cluster_id');
+      final clusterAffinity = _clusterAffinityForUser(
+        currentSkills: currentSkills,
+        candidateSkills: candidateSkills,
+        skillPatterns: skillPatterns,
+      );
+      breakdown['cluster_affinity'] = clusterAffinity;
+      if (clusterAffinity >= 0.70) {
+        reasons.add('ai_skill_cluster_match');
+      } else if (clusterAffinity > 0.25) {
+        reasons.add('ai_related_skill_cluster');
+      } else {
+        missingFields.add('cluster_id');
+      }
+
+      final graphAffinity = _graphTransitiveAffinityForUser(
+        currentSkills: currentSkills,
+        candidateId: candidate.id,
+        candidateSkills: candidateSkills,
+        candidateSkillsByUser: candidateSkillsByUser,
+        skillPatterns: skillPatterns,
+      );
+      breakdown['graph_transitive_affinity'] = graphAffinity;
+      if (graphAffinity >= 0.30) {
+        reasons.add('transitive_skill_graph');
+      } else if (graphAffinity <= 0) {
+        missingFields.add('skill_graph_path');
+      }
 
       final qualityScore = _qualityScoreForUser(candidate);
       breakdown['quality_score'] = qualityScore;
@@ -696,19 +767,22 @@ class RecommenderService {
 
       final diversity = _diversityForUser(
         currentFaculty: currentFaculty,
-        candidateFaculty: candidate.profile?.faculty?.toLowerCase(),
+        candidateFaculty: _emptyToNull(
+            _normalizeSkillToken(candidate.profile?.faculty ?? '')),
       );
       breakdown['diversity'] = diversity;
 
       final trustAdjusted = _trustForUser(candidate);
       breakdown['trust_adjusted'] = trustAdjusted;
 
-      final score = (0.34 * contentSimilarity) +
-          (0.20 * behavioralRelevance) +
-          (0.18 * qualityScore) +
-          (0.10 * freshness) +
-          (0.10 * diversity) +
-          (0.08 * trustAdjusted);
+      final score = (0.25 * contentSimilarity) +
+          (0.14 * behavioralRelevance) +
+          (0.20 * clusterAffinity) +
+          (0.16 * graphAffinity) +
+          (0.11 * qualityScore) +
+          (0.06 * freshness) +
+          (0.05 * diversity) +
+          (0.03 * trustAdjusted);
 
       return RecommendedUser(
         user: candidate,
@@ -730,13 +804,15 @@ class RecommenderService {
     required List<UserModel> candidates,
   }) {
     final opportunitySkills = {
-      ...opportunity.skillsUsed.map((skill) => skill.toLowerCase()),
+      ...opportunity.skillsUsed.map(_normalizeSkillToken),
+      ...opportunity.tags.map(_normalizeSkillToken),
       if (opportunity.areaOfExpertise != null &&
           opportunity.areaOfExpertise!.trim().isNotEmpty)
-        opportunity.areaOfExpertise!.trim().toLowerCase(),
-    };
-    final opportunityFaculty = opportunity.faculty?.toLowerCase();
-    final opportunityProgram = opportunity.program?.toLowerCase();
+        _normalizeSkillToken(opportunity.areaOfExpertise!),
+    }.where((skill) => skill.isNotEmpty).toSet();
+    final opportunityFaculties =
+        opportunity.faculties.map(_normalizeSkillToken).toSet();
+    final opportunityProgram = _normalizeSkillToken(opportunity.program ?? '');
 
     final ranked = candidates
         .where((candidate) => candidate.profile != null)
@@ -746,29 +822,49 @@ class RecommenderService {
       final breakdown = <String, double>{};
 
       final profile = candidate.profile!;
-      final candidateSkills =
-          profile.skills.map((skill) => skill.toLowerCase()).toSet();
-      final matchedSkills =
-          opportunitySkills.intersection(candidateSkills).toList();
+      final candidateSkills = profile.skills.map(_normalizeSkillToken).toSet();
+      final matchedSkills = opportunitySkills
+          .where((skill) => _candidateMatchesRequiredSkill(
+                requiredSkill: skill,
+                candidateSkills: candidateSkills,
+              ))
+          .toList(growable: false);
 
       final opportunityFit = opportunitySkills.isEmpty
           ? 0.0
-          : (matchedSkills.length / opportunitySkills.length)
-              .clamp(0.0, 1.0)
-              .toDouble();
+          : _skillRequirementFit(
+              requiredSkills: opportunitySkills,
+              candidateSkills: candidateSkills,
+            );
       breakdown['opportunity_fit'] = opportunityFit;
+      breakdown['matched_skill_count'] = matchedSkills.length.toDouble();
+      breakdown['required_skill_count'] = opportunitySkills.length.toDouble();
 
       if (matchedSkills.isNotEmpty) reasons.add('skill_match');
+      if (opportunityFit >= 0.75) reasons.add('strong_skill_match');
       if (opportunitySkills.isEmpty) missingFields.add('opportunity.skills');
       if (candidateSkills.isEmpty) missingFields.add('candidate.skills');
 
-      final facultyMatch = opportunityFaculty != null &&
-          profile.faculty?.toLowerCase() == opportunityFaculty;
-      if (facultyMatch) reasons.add('faculty_match');
-      breakdown['faculty_match'] = facultyMatch ? 1.0 : 0.0;
+      final candidateFaculty = _normalizeSkillToken(profile.faculty ?? '');
+      final facultyMatch = candidateFaculty.isNotEmpty &&
+          opportunityFaculties.contains(candidateFaculty);
+      final facultySignal = facultyMatch
+          ? 1.0
+          : (candidateFaculty.isNotEmpty && opportunityFaculties.isNotEmpty
+              ? 0.22
+              : 0.0);
+      if (facultyMatch) {
+        reasons.add('required_faculty_match');
+      } else if (candidateFaculty.isNotEmpty &&
+          opportunityFaculties.isNotEmpty) {
+        reasons.add('skill_match_other_faculty');
+      }
+      breakdown['faculty_match'] = facultySignal;
 
-      final programMatch = opportunityProgram != null &&
-          profile.programName?.toLowerCase() == opportunityProgram;
+      final candidateProgram = _normalizeSkillToken(profile.programName ?? '');
+      final programMatch = opportunityProgram.isNotEmpty &&
+          candidateProgram.isNotEmpty &&
+          candidateProgram == opportunityProgram;
       if (programMatch) reasons.add('program_match');
       breakdown['program_match'] = programMatch ? 1.0 : 0.0;
 
@@ -811,12 +907,21 @@ class RecommenderService {
           (positive - penalty).clamp(0.0, 1.0).toDouble();
       breakdown['global_student_score'] = globalStudentScore;
 
-      final matchScore = (0.60 * opportunityFit) +
-          (0.10 * (facultyMatch ? 1.0 : 0.0)) +
-          (0.08 * (programMatch ? 1.0 : 0.0));
+      final skillGatePenalty =
+          opportunitySkills.isNotEmpty && opportunityFit < 0.25 && !facultyMatch
+              ? 0.18
+              : 0.0;
+      final matchScore = ((0.78 * opportunityFit) +
+              (0.14 * facultySignal) +
+              (0.04 * (programMatch ? 1.0 : 0.0)) +
+              (0.04 * completenessScore) -
+              skillGatePenalty)
+          .clamp(0.0, 1.0)
+          .toDouble();
       breakdown['match_score'] = matchScore.clamp(0.0, 1.0).toDouble();
+      breakdown['skill_gate_penalty'] = skillGatePenalty;
 
-      final finalScore = ((0.58 * matchScore) + (0.42 * globalStudentScore))
+      final finalScore = ((0.86 * matchScore) + (0.14 * globalStudentScore))
           .clamp(0.0, 1.0)
           .toDouble();
 
@@ -950,6 +1055,8 @@ class RecommenderService {
     required PostModel post,
     required Set<String> searchTerms,
     required Set<String> recentCategories,
+    required Set<String> recentFaculties,
+    required String? userFaculty,
     required List<String> reasons,
   }) {
     final watchTimeRatio = (post.viewCount / 300.0).clamp(0.0, 1.0).toDouble();
@@ -970,11 +1077,23 @@ class RecommenderService {
       reasons.add('collaborative_signal');
     }
 
+    var facultyInterestSignal = 0.0;
+    final postFaculty = post.faculty?.trim().toLowerCase();
+    if (postFaculty != null &&
+        postFaculty.isNotEmpty &&
+        postFaculty != userFaculty &&
+        recentFaculties.contains(postFaculty)) {
+      facultyInterestSignal = 1.0;
+      reasons.add('explored_faculty_interest');
+    }
+
     var score = (0.30 * watchTimeRatio) +
         (0.23 * likeSignal) +
         (0.27 * searchMatch) +
         (0.20 * followSignal);
-    score = (score + (0.12 * categorySignal)).clamp(0.0, 1.0).toDouble();
+    score = (score + (0.12 * categorySignal) + (0.16 * facultyInterestSignal))
+        .clamp(0.0, 1.0)
+        .toDouble();
 
     if (post.isDislikedByMe) {
       score = (score - 0.25).clamp(0.0, 1.0).toDouble();
@@ -1068,6 +1187,117 @@ class RecommenderService {
         .toDouble();
   }
 
+  double _clusterAffinityForUser({
+    required Set<String> currentSkills,
+    required Set<String> candidateSkills,
+    SkillPatternResult? skillPatterns,
+  }) {
+    final patterns = skillPatterns;
+    if (patterns == null ||
+        patterns.clusters.isEmpty ||
+        currentSkills.isEmpty ||
+        candidateSkills.isEmpty) {
+      return 0.0;
+    }
+
+    final currentTokens = currentSkills
+        .map(_normalizeSkillToken)
+        .where((token) => token.isNotEmpty)
+        .toSet();
+    final candidateTokens = candidateSkills
+        .map(_normalizeSkillToken)
+        .where((token) => token.isNotEmpty)
+        .toSet();
+    if (currentTokens.isEmpty || candidateTokens.isEmpty) return 0.0;
+
+    final currentCluster =
+        _bestPatternClusterForTokens(currentTokens, patterns);
+    final candidateCluster =
+        _bestPatternClusterForTokens(candidateTokens, patterns);
+    if (currentCluster == null || candidateCluster == null) return 0.0;
+
+    if (currentCluster.clusterId == candidateCluster.clusterId) {
+      final confidence = (currentCluster.score + candidateCluster.score) / 2.0;
+      return (0.68 + (0.32 * confidence)).clamp(0.0, 1.0).toDouble();
+    }
+
+    final corr = _findPatternCorrelation(
+      patterns: patterns,
+      fromClusterId: currentCluster.clusterId,
+      toClusterId: candidateCluster.clusterId,
+    );
+    if (corr != null) {
+      final confidence = (currentCluster.score + candidateCluster.score) / 2.0;
+      return ((0.62 * corr.weight) + (0.38 * confidence))
+          .clamp(0.0, 1.0)
+          .toDouble();
+    }
+
+    return (0.10 * math.min(currentCluster.score, candidateCluster.score))
+        .clamp(0.0, 1.0)
+        .toDouble();
+  }
+
+  double _graphTransitiveAffinityForUser({
+    required Set<String> currentSkills,
+    required String candidateId,
+    required Set<String> candidateSkills,
+    required Map<String, Set<String>> candidateSkillsByUser,
+    SkillPatternResult? skillPatterns,
+  }) {
+    if (currentSkills.isEmpty || candidateSkills.isEmpty) return 0.0;
+
+    var bestTwoHop = 0.0;
+    for (final entry in candidateSkillsByUser.entries) {
+      if (entry.key == candidateId) continue;
+      final bridgeSkills = entry.value;
+      if (bridgeSkills.isEmpty) continue;
+
+      final currentToBridge = _skillGraphEdgeStrength(
+        fromSkills: currentSkills,
+        toSkills: bridgeSkills,
+        skillPatterns: skillPatterns,
+      );
+      if (currentToBridge <= 0.10) continue;
+
+      final bridgeToCandidate = _skillGraphEdgeStrength(
+        fromSkills: bridgeSkills,
+        toSkills: candidateSkills,
+        skillPatterns: skillPatterns,
+      );
+      if (bridgeToCandidate <= 0.10) continue;
+
+      // Two-hop paths are useful but weaker than direct skill/cluster matches.
+      final twoHop = (math.sqrt(currentToBridge * bridgeToCandidate) * 0.55)
+          .clamp(0.0, 1.0)
+          .toDouble();
+      if (twoHop > bestTwoHop) bestTwoHop = twoHop;
+    }
+
+    return bestTwoHop;
+  }
+
+  double _skillGraphEdgeStrength({
+    required Set<String> fromSkills,
+    required Set<String> toSkills,
+    SkillPatternResult? skillPatterns,
+  }) {
+    if (fromSkills.isEmpty || toSkills.isEmpty) return 0.0;
+
+    final shared = fromSkills.intersection(toSkills).length;
+    final direct = (shared / math.max(1, math.min(fromSkills.length, 6)))
+        .clamp(0.0, 1.0)
+        .toDouble();
+    final cluster = _clusterAffinityForUser(
+      currentSkills: fromSkills,
+      candidateSkills: toSkills,
+      skillPatterns: skillPatterns,
+    );
+
+    if (direct <= 0 && cluster <= 0) return 0.0;
+    return ((0.68 * direct) + (0.32 * cluster)).clamp(0.0, 1.0).toDouble();
+  }
+
   _PatternClusterMatch? _bestPatternClusterForTokens(
     Set<String> tokens,
     SkillPatternResult patterns,
@@ -1118,7 +1348,92 @@ class RecommenderService {
   }
 
   String _normalizeSkillToken(String input) {
-    return input.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+    return input
+        .trim()
+        .toLowerCase()
+        .replaceAll(RegExp(r'[_-]+'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ');
+  }
+
+  bool _candidateMatchesRequiredSkill({
+    required String requiredSkill,
+    required Set<String> candidateSkills,
+  }) {
+    if (candidateSkills.contains(requiredSkill)) return true;
+    final requiredTokens = _skillWords(requiredSkill);
+    if (requiredTokens.isEmpty) return false;
+
+    for (final candidateSkill in candidateSkills) {
+      if (candidateSkill.contains(requiredSkill) ||
+          requiredSkill.contains(candidateSkill)) {
+        return true;
+      }
+      final candidateTokens = _skillWords(candidateSkill);
+      if (candidateTokens.isEmpty) continue;
+      final overlap = requiredTokens.intersection(candidateTokens).length;
+      final ratio = overlap / math.max(1, math.min(requiredTokens.length, 3));
+      if (ratio >= 0.67) return true;
+    }
+
+    return false;
+  }
+
+  double _skillRequirementFit({
+    required Set<String> requiredSkills,
+    required Set<String> candidateSkills,
+  }) {
+    if (requiredSkills.isEmpty || candidateSkills.isEmpty) return 0.0;
+
+    var exact = 0;
+    var soft = 0.0;
+    for (final requiredSkill in requiredSkills) {
+      if (candidateSkills.contains(requiredSkill)) {
+        exact += 1;
+        continue;
+      }
+
+      var bestSoft = 0.0;
+      final requiredTokens = _skillWords(requiredSkill);
+      for (final candidateSkill in candidateSkills) {
+        if (candidateSkill.contains(requiredSkill) ||
+            requiredSkill.contains(candidateSkill)) {
+          bestSoft = math.max(bestSoft, 0.82);
+          continue;
+        }
+        final candidateTokens = _skillWords(candidateSkill);
+        if (requiredTokens.isEmpty || candidateTokens.isEmpty) continue;
+        final overlap = requiredTokens.intersection(candidateTokens).length;
+        final ratio = overlap / math.max(1, math.min(requiredTokens.length, 3));
+        if (ratio >= 0.67) {
+          bestSoft = math.max(bestSoft, 0.72);
+        } else if (ratio >= 0.34) {
+          bestSoft = math.max(bestSoft, 0.38);
+        }
+      }
+      soft += bestSoft;
+    }
+
+    return ((exact + soft) / requiredSkills.length).clamp(0.0, 1.0).toDouble();
+  }
+
+  Set<String> _skillWords(String value) {
+    const stopWords = {
+      'and',
+      'or',
+      'the',
+      'a',
+      'an',
+      'of',
+      'for',
+      'with',
+      'in',
+      'to',
+    };
+    return value
+        .split(RegExp(r'[^a-z0-9]+'))
+        .map((word) => word.trim())
+        .where((word) => word.length > 1 && !stopWords.contains(word))
+        .toSet();
   }
 
   double _qualityScoreForPost({
@@ -1326,8 +1641,10 @@ class RecommenderService {
             : 0.0;
     if (complementaryRatio > 0) reasons.add('complementary_skills');
 
-    final candidateFaculty = candidate.profile?.faculty?.toLowerCase();
-    final candidateProgram = candidate.profile?.programName?.toLowerCase();
+    final candidateFaculty =
+        _emptyToNull(_normalizeSkillToken(candidate.profile?.faculty ?? ''));
+    final candidateProgram = _emptyToNull(
+        _normalizeSkillToken(candidate.profile?.programName ?? ''));
     final facultyMatch =
         currentFaculty != null && candidateFaculty == currentFaculty;
     final programMatch =
@@ -1430,6 +1747,7 @@ class RecommenderService {
     required List<PostModel> projects,
     int followerCount = 0,
     double? aiCommentSentiment,
+    double? lecturerStudentRating,
   }) {
     final profile = student.profile;
     if (profile == null) {
@@ -1520,10 +1838,13 @@ class RecommenderService {
     final sentiment = (aiCommentSentiment ?? 0.5).clamp(0.0, 1.0).toDouble();
     final sentimentDelta =
         ((sentiment - 0.5) * 0.12).clamp(-0.06, 0.06).toDouble();
+    final lecturerRating =
+        (lecturerStudentRating ?? 0.0).clamp(0.0, 1.0).toDouble();
 
-    final score = ((0.54 * profileScore) +
-            (0.34 * projectPortfolioScore) +
-            (0.12 * followerScore) +
+    final score = ((0.42 * lecturerRating) +
+            (0.30 * profileScore) +
+            (0.20 * projectPortfolioScore) +
+            (0.08 * followerScore) +
             sentimentDelta)
         .clamp(0.0, 1.0)
         .toDouble();
@@ -1545,6 +1866,7 @@ class RecommenderService {
         'project_trust': projectTrust.toDouble(),
         'project_media_evidence': projectMediaEvidence.toDouble(),
         'follower_score': followerScore,
+        'lecturer_student_rating': lecturerRating,
         'ai_comment_sentiment': sentiment,
         'sentiment_delta': sentimentDelta,
       },
@@ -1716,10 +2038,13 @@ class RecommenderService {
     return (numerator / denominator).clamp(0.0, 1.0).toDouble();
   }
 
-  Set<String> _normalizeTerms(Set<String> input) => input
-      .map((term) => term.trim().toLowerCase())
-      .where((term) => term.isNotEmpty)
-      .toSet();
+  Set<String> _normalizeTerms(Set<String> input) =>
+      input.map(_normalizeSkillToken).where((term) => term.isNotEmpty).toSet();
+
+  String? _emptyToNull(String value) {
+    final trimmed = value.trim();
+    return trimmed.isEmpty ? null : trimmed;
+  }
 
   bool _matchesPostSearchIntent(PostModel post, Set<String> searchTerms) {
     if (searchTerms.isEmpty) return false;

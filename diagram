@@ -1,0 +1,26 @@
+MUST StarTrack Diagram Pack (PlantUML)
+
+Generated files:
+1) Architecture diagram:
+	- diagrams/architecture.puml
+
+2) Sequence diagram (student post + local-first sync):
+	- diagrams/sequence_post_sync.puml
+
+3) Flowcharts:
+	- diagrams/flowcharts/student_flow.puml
+	- diagrams/flowcharts/lecturer_flow.puml
+
+4) Activity diagram:
+	- diagrams/activity_local_first.puml
+
+5) Use case diagram (Student left, Lecturer/Admin right):
+	- diagrams/use_case.puml
+
+6) Report-ready explanation notes:
+	- diagrams/report_details.md
+
+How to view with PlantUML extension:
+1) Open any .puml file.
+2) Run "PlantUML: Preview Current Diagram".
+3) Export PNG/SVG if needed for your report.

@@ -13,24 +13,53 @@ class SkillPatternService {
     required List<PostModel> candidatePosts,
     required String mode,
     int maxClusters = 6,
+    Duration? remoteTimeout,
   }) async {
-    final inputSkills = <String>{
+    final skills = <String>{
       ...userSkills,
       for (final post in candidatePosts) ...post.skillsUsed,
-    }
+    };
+
+    return buildFromSkills(
+      skills: skills,
+      mode: mode,
+      maxClusters: maxClusters,
+      remoteTimeout: remoteTimeout,
+    );
+  }
+
+  Future<SkillPatternResult> buildFromSkills({
+    required Iterable<String> skills,
+    required String mode,
+    int maxClusters = 6,
+    Duration? remoteTimeout,
+  }) async {
+    final inputSkills = skills
         .map(_normalizeSkill)
         .where((skill) => skill.isNotEmpty)
+        .toSet()
         .toList(growable: false);
 
     if (inputSkills.length < 2) {
-      return SkillPatternResult.empty(source: 'insufficient_skills', mode: mode);
+      return SkillPatternResult.empty(
+          source: 'insufficient_skills', mode: mode);
     }
 
-    final remote = await _openAiService.clusterSkills(
-      skills: inputSkills,
-      mode: mode,
-      maxClusters: maxClusters,
-    );
+    Map<String, dynamic>? remote;
+    try {
+      var request = _openAiService.clusterSkills(
+        skills: inputSkills,
+        mode: mode,
+        maxClusters: maxClusters,
+      );
+      final timeout = remoteTimeout;
+      if (timeout != null) {
+        request = request.timeout(timeout, onTimeout: () => null);
+      }
+      remote = await request;
+    } catch (_) {
+      remote = null;
+    }
 
     if (remote != null) {
       final parsed = SkillPatternResult.fromMap(remote);
@@ -39,7 +68,11 @@ class SkillPatternService {
       }
     }
 
-    return _buildHeuristicFallback(inputSkills, mode: mode, maxClusters: maxClusters);
+    return _buildHeuristicFallback(
+      inputSkills,
+      mode: mode,
+      maxClusters: maxClusters,
+    );
   }
 
   SkillPatternResult _buildHeuristicFallback(
@@ -103,26 +136,72 @@ class SkillPatternService {
   String _normalizeSkill(String input) {
     final normalized = input.trim().toLowerCase();
     if (normalized.isEmpty) return '';
-    return normalized.replaceAll(RegExp(r'\s+'), ' ');
+    return normalized
+        .replaceAll(RegExp(r'[_-]+'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ');
   }
 
   String _bucketForSkill(String skill) {
-    if (_containsAny(skill, const ['flutter', 'dart', 'android', 'ios', 'mobile'])) {
+    if (_containsAny(
+        skill, const ['flutter', 'dart', 'android', 'ios', 'mobile'])) {
       return 'mobile';
     }
-    if (_containsAny(skill, const ['react', 'vue', 'angular', 'html', 'css', 'javascript', 'typescript', 'frontend', 'ui'])) {
+    if (_containsAny(skill, const [
+      'react',
+      'vue',
+      'angular',
+      'html',
+      'css',
+      'javascript',
+      'typescript',
+      'frontend',
+      'ui'
+    ])) {
       return 'frontend';
     }
-    if (_containsAny(skill, const ['node', 'express', 'spring', 'django', 'laravel', 'backend', 'api', 'server'])) {
+    if (_containsAny(skill, const [
+      'node',
+      'express',
+      'spring',
+      'django',
+      'laravel',
+      'backend',
+      'api',
+      'server'
+    ])) {
       return 'backend';
     }
-    if (_containsAny(skill, const ['sql', 'postgres', 'mysql', 'mongodb', 'firebase', 'redis', 'database'])) {
+    if (_containsAny(skill, const [
+      'sql',
+      'postgres',
+      'mysql',
+      'mongodb',
+      'firebase',
+      'redis',
+      'database'
+    ])) {
       return 'data';
     }
-    if (_containsAny(skill, const ['ml', 'machine learning', 'ai', 'nlp', 'computer vision', 'deep learning', 'llm'])) {
+    if (_containsAny(skill, const [
+      'ml',
+      'machine learning',
+      'ai',
+      'nlp',
+      'computer vision',
+      'deep learning',
+      'llm'
+    ])) {
       return 'ai';
     }
-    if (_containsAny(skill, const ['devops', 'docker', 'kubernetes', 'azure', 'aws', 'gcp', 'ci/cd'])) {
+    if (_containsAny(skill, const [
+      'devops',
+      'docker',
+      'kubernetes',
+      'azure',
+      'aws',
+      'gcp',
+      'ci/cd'
+    ])) {
       return 'cloud';
     }
     return 'general';

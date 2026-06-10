@@ -249,7 +249,7 @@ class _FacultyManagementScreenState extends State<FacultyManagementScreen> {
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
             child: Wrap(
               spacing: 8,
-              runSpacing: 8,
+              runSpacing: 6,
               children: [
                 OutlinedButton.icon(
                   onPressed: _toggleArchivedView,
@@ -257,14 +257,24 @@ class _FacultyManagementScreenState extends State<FacultyManagementScreen> {
                     _showArchived
                         ? Icons.visibility_outlined
                         : Icons.archive_outlined,
-                    size: 16,
+                    size: 15,
                   ),
                   label: Text(_showArchived ? 'Show Active' : 'Archived'),
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    textStyle: GoogleFonts.plusJakartaSans(fontSize: 12, fontWeight: FontWeight.w600),
+                    visualDensity: VisualDensity.compact,
+                  ),
                 ),
                 FilledButton.icon(
                   onPressed: () => _showFacultyDialog(),
-                  icon: const Icon(Icons.add, size: 16),
+                  icon: const Icon(Icons.add, size: 15),
                   label: const Text('Add Faculty'),
+                  style: FilledButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    textStyle: GoogleFonts.plusJakartaSans(fontSize: 12, fontWeight: FontWeight.w600),
+                    visualDensity: VisualDensity.compact,
+                  ),
                 ),
               ],
             ),
@@ -384,17 +394,46 @@ class FacultyCard extends StatelessWidget {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final description = (faculty.description ?? '').trim();
     final contactEmail = (faculty.contactEmail ?? '').trim();
+    final headOfFaculty = (faculty.headOfFaculty ?? '').trim();
 
-    return Card(
-      margin: const EdgeInsets.only(bottom: 12),
-      color: isDark ? AppColors.surfaceDark : Colors.white,
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      decoration: BoxDecoration(
+        color: isDark ? AppColors.surfaceDark : Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: isDark
+              ? AppColors.borderDark
+              : const Color(0xFFE8EDF5),
+        ),
+        boxShadow: isDark
+            ? null
+            : [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.04),
+                  blurRadius: 8,
+                  offset: const Offset(0, 2),
+                ),
+              ],
+      ),
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: AppColors.primary.withValues(alpha: 0.09),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Icon(Icons.school_outlined,
+                      size: 16, color: AppColors.primary),
+                ),
+                const SizedBox(width: 10),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -402,16 +441,25 @@ class FacultyCard extends StatelessWidget {
                       Text(
                         faculty.name,
                         style: GoogleFonts.plusJakartaSans(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w600,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
                         ),
                       ),
-                      const SizedBox(height: 4),
-                      Text(
-                        faculty.code,
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 12,
-                          color: AppColors.textHintLight,
+                      const SizedBox(height: 3),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: AppColors.primary.withValues(alpha: 0.08),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Text(
+                          faculty.code,
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.primary,
+                          ),
                         ),
                       ),
                     ],
@@ -419,69 +467,132 @@ class FacultyCard extends StatelessWidget {
                 ),
                 if (!faculty.isActive)
                   Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 8, vertical: 3),
                     decoration: BoxDecoration(
-                      color: Colors.grey.shade300,
-                      borderRadius: BorderRadius.circular(4),
+                      color: Colors.grey.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(
+                          color: Colors.grey.withValues(alpha: 0.30)),
                     ),
                     child: Text(
                       'Archived',
                       style: GoogleFonts.plusJakartaSans(
                         fontSize: 10,
                         fontWeight: FontWeight.w600,
-                        color: Colors.grey.shade700,
+                        color: isDark
+                            ? Colors.grey.shade400
+                            : Colors.grey.shade600,
                       ),
                     ),
                   ),
               ],
             ),
-            if (description.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(
-                  description,
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 13,
-                    color: AppColors.textHintLight,
-                  ),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
+            if (description.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text(
+                description,
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 12,
+                  color: isDark
+                      ? AppColors.textSecondaryDark
+                      : AppColors.textSecondaryLight,
+                  height: 1.4,
                 ),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
               ),
-            if (contactEmail.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(
-                  'Contact: $contactEmail',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 12,
-                    color: AppColors.textHintLight,
-                  ),
-                ),
+            ],
+            if (headOfFaculty.isNotEmpty || contactEmail.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 12,
+                runSpacing: 4,
+                children: [
+                  if (headOfFaculty.isNotEmpty)
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.person_outline_rounded,
+                            size: 13,
+                            color: isDark
+                                ? AppColors.textSecondaryDark
+                                : AppColors.textSecondaryLight),
+                        const SizedBox(width: 4),
+                        Text(
+                          headOfFaculty,
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 12,
+                            color: isDark
+                                ? AppColors.textSecondaryDark
+                                : AppColors.textSecondaryLight,
+                          ),
+                        ),
+                      ],
+                    ),
+                  if (contactEmail.isNotEmpty)
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.mail_outline_rounded,
+                            size: 13,
+                            color: isDark
+                                ? AppColors.textSecondaryDark
+                                : AppColors.textSecondaryLight),
+                        const SizedBox(width: 4),
+                        Text(
+                          contactEmail,
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 12,
+                            color: isDark
+                                ? AppColors.textSecondaryDark
+                                : AppColors.textSecondaryLight,
+                          ),
+                        ),
+                      ],
+                    ),
+                ],
               ),
+            ],
             const SizedBox(height: 12),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
+            const Divider(height: 1),
+            const SizedBox(height: 10),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
               children: [
-                ElevatedButton.icon(
+                OutlinedButton.icon(
                   onPressed: onEdit,
-                  icon: const Icon(Icons.edit, size: 16),
+                  icon: const Icon(Icons.edit_outlined, size: 14),
                   label: const Text('Edit'),
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 14, vertical: 7),
+                    textStyle: GoogleFonts.plusJakartaSans(
+                        fontSize: 12, fontWeight: FontWeight.w600),
+                    visualDensity: VisualDensity.compact,
+                  ),
                 ),
-                ElevatedButton.icon(
+                const SizedBox(width: 8),
+                FilledButton.icon(
                   onPressed: onArchive,
-                  style: ElevatedButton.styleFrom(
+                  icon: Icon(
+                    faculty.isActive
+                        ? Icons.archive_outlined
+                        : Icons.unarchive_outlined,
+                    size: 14,
+                  ),
+                  label: Text(faculty.isActive ? 'Archive' : 'Unarchive'),
+                  style: FilledButton.styleFrom(
                     backgroundColor: faculty.isActive
                         ? AppColors.warning
                         : AppColors.success,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 14, vertical: 7),
+                    textStyle: GoogleFonts.plusJakartaSans(
+                        fontSize: 12, fontWeight: FontWeight.w600),
+                    visualDensity: VisualDensity.compact,
                   ),
-                  icon: Icon(
-                    faculty.isActive ? Icons.archive : Icons.unarchive,
-                    size: 16,
-                  ),
-                  label: Text(faculty.isActive ? 'Archive' : 'Unarchive'),
                 ),
               ],
             ),

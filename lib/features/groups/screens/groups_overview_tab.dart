@@ -237,13 +237,21 @@ class _GroupsOverviewTabState extends State<GroupsOverviewTab>
       // Wait for the pop animation frame to finish before setState.
       await WidgetsBinding.instance.endOfFrame;
       if (!mounted) return;
-      await _load();
-      if (!mounted) return;
+      setState(() {
+        _groups = [
+          created,
+          ..._groups.where((group) => group.id != created.id),
+        ];
+      });
       _notifyParentChanged();
       if (!mounted) return;
       await Navigator.of(context).push(
         MaterialPageRoute(
-            builder: (_) => GroupDetailScreen(groupId: created.id)),
+          builder: (_) => GroupDetailScreen(
+            groupId: created.id,
+            initialGroup: created,
+          ),
+        ),
       );
       await WidgetsBinding.instance.endOfFrame;
       if (!mounted) return;
@@ -255,7 +263,12 @@ class _GroupsOverviewTabState extends State<GroupsOverviewTab>
 
   Future<void> _openGroup(GroupModel group) async {
     await Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => GroupDetailScreen(groupId: group.id)),
+      MaterialPageRoute(
+        builder: (_) => GroupDetailScreen(
+          groupId: group.id,
+          initialGroup: group,
+        ),
+      ),
     );
     // Wait for the pop animation frame to finish before calling setState.
     await WidgetsBinding.instance.endOfFrame;
@@ -268,6 +281,12 @@ class _GroupsOverviewTabState extends State<GroupsOverviewTab>
   @override
   Widget build(BuildContext context) {
     super.build(context);
+
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final primaryTextColor =
+        isDark ? AppColors.textPrimaryDark : AppColors.textPrimaryLight;
+    final secondaryTextColor =
+        isDark ? AppColors.textSecondaryDark : AppColors.textSecondaryLight;
 
     final groups = List<GroupModel>.of(_groups)
       ..removeWhere((group) => group.id.trim().isEmpty);
@@ -381,11 +400,11 @@ class _GroupsOverviewTabState extends State<GroupsOverviewTab>
                     alignment: Alignment.center,
                     children: [
                       FadeTransition(
-                        opacity:
-                            _pulseHaloOpacity ?? const AlwaysStoppedAnimation(0),
+                        opacity: _pulseHaloOpacity ??
+                            const AlwaysStoppedAnimation(0),
                         child: ScaleTransition(
-                          scale:
-                              _pulseHaloScale ?? const AlwaysStoppedAnimation(1),
+                          scale: _pulseHaloScale ??
+                              const AlwaysStoppedAnimation(1),
                           child: Container(
                             width: 52,
                             height: 52,
@@ -510,7 +529,10 @@ class _GroupsOverviewTabState extends State<GroupsOverviewTab>
                           itemBuilder: (context, index) {
                             final group = groups[index];
                             final initial = group.name.trim().isNotEmpty
-                                ? group.name.trim().substring(0, 1).toUpperCase()
+                                ? group.name
+                                    .trim()
+                                    .substring(0, 1)
+                                    .toUpperCase()
                                 : '?';
                             return Card(
                               key: ValueKey<String>('group_${group.id}_$index'),
@@ -584,80 +606,173 @@ class _GroupsOverviewTabState extends State<GroupsOverviewTab>
                           itemCount: pendingInvites.length,
                           itemBuilder: (context, index) {
                             final invite = pendingInvites[index];
-                            return Card(
+                            final groupName =
+                                invite.groupName?.trim() ?? 'Group';
+                            final initial = groupName.isNotEmpty
+                                ? groupName[0].toUpperCase()
+                                : 'G';
+                            return Container(
                               key: ValueKey<String>(
                                   'group_invite_${invite.id}_$index'),
                               margin: const EdgeInsets.only(bottom: 10),
+                              decoration: BoxDecoration(
+                                color: AppColors.surface(context),
+                                borderRadius: BorderRadius.circular(
+                                    AppDimensions.radiusLg),
+                                border:
+                                    Border.all(color: AppColors.border(context)),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.black.withValues(
+                                        alpha: isDark ? 0.14 : 0.04),
+                                    blurRadius: 10,
+                                    offset: const Offset(0, 3),
+                                  ),
+                                ],
+                              ),
                               child: Padding(
                                 padding: const EdgeInsets.all(14),
-                                child: Column(
+                                child: Row(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Text(
-                                      invite.groupName ?? 'Group Invite',
-                                      style: GoogleFonts.plusJakartaSans(
-                                        fontWeight: FontWeight.w700,
+                                    // Group avatar
+                                    Container(
+                                      width: 44,
+                                      height: 44,
+                                      alignment: Alignment.center,
+                                      decoration: BoxDecoration(
+                                        color: AppColors.primary
+                                            .withValues(alpha: 0.12),
+                                        borderRadius: BorderRadius.circular(
+                                            AppDimensions.radiusMd),
+                                      ),
+                                      child: Text(
+                                        initial,
+                                        style: GoogleFonts.spaceGrotesk(
+                                          fontSize: 18,
+                                          fontWeight: FontWeight.w700,
+                                          color: AppColors.primary,
+                                        ),
                                       ),
                                     ),
-                                    const SizedBox(height: 4),
-                                    Text(
-                                      'Invited by ${invite.invitedByName ?? 'a group manager'}',
-                                      style: GoogleFonts.plusJakartaSans(
-                                        fontSize: 12,
-                                        color: AppColors.textSecondaryLight,
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            groupName,
+                                            style: GoogleFonts.spaceGrotesk(
+                                              fontSize: 14,
+                                              fontWeight: FontWeight.w700,
+                                              color: primaryTextColor,
+                                              letterSpacing: -0.1,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 3),
+                                          Row(
+                                            children: [
+                                              Icon(
+                                                Icons.person_outline_rounded,
+                                                size: 12,
+                                                color: secondaryTextColor,
+                                              ),
+                                              const SizedBox(width: 4),
+                                              Expanded(
+                                                child: Text(
+                                                  'Invited by ${invite.invitedByName ?? 'a group manager'}',
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style:
+                                                      GoogleFonts.plusJakartaSans(
+                                                    fontSize: 11,
+                                                    color: secondaryTextColor,
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                          const SizedBox(height: 12),
+                                          Row(
+                                            children: [
+                                              Expanded(
+                                                child: OutlinedButton.icon(
+                                                  style:
+                                                      OutlinedButton.styleFrom(
+                                                    foregroundColor:
+                                                        const Color(0xFFDC2626),
+                                                    side: const BorderSide(
+                                                        color:
+                                                            Color(0xFFDC2626)),
+                                                    backgroundColor: const Color(
+                                                            0xFFDC2626)
+                                                        .withValues(alpha: 0.07),
+                                                    shape:
+                                                        RoundedRectangleBorder(
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                              AppDimensions
+                                                                  .radiusMd),
+                                                    ),
+                                                    minimumSize:
+                                                        const Size(0, 36),
+                                                    padding: const EdgeInsets
+                                                        .symmetric(vertical: 8),
+                                                    textStyle: GoogleFonts
+                                                        .plusJakartaSans(
+                                                      fontSize: 12,
+                                                      fontWeight: FontWeight.w700,
+                                                    ),
+                                                  ),
+                                                  onPressed: () =>
+                                                      _respondToInvite(
+                                                          invite, false),
+                                                  icon: const Icon(
+                                                      Icons.close_rounded,
+                                                      size: 14),
+                                                  label: const Text('Decline'),
+                                                ),
+                                              ),
+                                              const SizedBox(width: 10),
+                                              Expanded(
+                                                child: FilledButton.icon(
+                                                  style: FilledButton.styleFrom(
+                                                    backgroundColor:
+                                                        const Color(0xFF16A34A),
+                                                    foregroundColor:
+                                                        Colors.white,
+                                                    shape:
+                                                        RoundedRectangleBorder(
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                              AppDimensions
+                                                                  .radiusMd),
+                                                    ),
+                                                    minimumSize:
+                                                        const Size(0, 36),
+                                                    padding: const EdgeInsets
+                                                        .symmetric(vertical: 8),
+                                                    textStyle: GoogleFonts
+                                                        .plusJakartaSans(
+                                                      fontSize: 12,
+                                                      fontWeight: FontWeight.w700,
+                                                    ),
+                                                  ),
+                                                  onPressed: () =>
+                                                      _respondToInvite(
+                                                          invite, true),
+                                                  icon: const Icon(
+                                                      Icons.check_rounded,
+                                                      size: 14),
+                                                  label: const Text('Accept'),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ],
                                       ),
-                                    ),
-                                    const SizedBox(height: 12),
-                                    Row(
-                                      children: [
-                                        Expanded(
-                                          child: OutlinedButton(
-                                            style: OutlinedButton.styleFrom(
-                                              minimumSize: const Size(0, 34),
-                                              padding:
-                                                  const EdgeInsets.symmetric(
-                                                      vertical: 8),
-                                              visualDensity:
-                                                  VisualDensity.compact,
-                                              tapTargetSize:
-                                                  MaterialTapTargetSize
-                                                      .shrinkWrap,
-                                              textStyle:
-                                                  GoogleFonts.plusJakartaSans(
-                                                fontSize: 12,
-                                                fontWeight: FontWeight.w600,
-                                              ),
-                                            ),
-                                            onPressed: () =>
-                                                _respondToInvite(invite, false),
-                                            child: const Text('Decline'),
-                                          ),
-                                        ),
-                                        const SizedBox(width: 10),
-                                        Expanded(
-                                          child: FilledButton(
-                                            style: FilledButton.styleFrom(
-                                              minimumSize: const Size(0, 34),
-                                              padding:
-                                                  const EdgeInsets.symmetric(
-                                                      vertical: 8),
-                                              visualDensity:
-                                                  VisualDensity.compact,
-                                              tapTargetSize:
-                                                  MaterialTapTargetSize
-                                                      .shrinkWrap,
-                                              textStyle:
-                                                  GoogleFonts.plusJakartaSans(
-                                                fontSize: 12,
-                                                fontWeight: FontWeight.w600,
-                                              ),
-                                            ),
-                                            onPressed: () =>
-                                                _respondToInvite(invite, true),
-                                            child: const Text('Accept'),
-                                          ),
-                                        ),
-                                      ],
                                     ),
                                   ],
                                 ),

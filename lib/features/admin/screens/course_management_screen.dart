@@ -333,7 +333,7 @@ class _CourseManagementScreenState extends State<CourseManagementScreen> {
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
             child: Wrap(
               spacing: 8,
-              runSpacing: 8,
+              runSpacing: 6,
               children: [
                 OutlinedButton.icon(
                   onPressed: _toggleArchivedView,
@@ -341,14 +341,24 @@ class _CourseManagementScreenState extends State<CourseManagementScreen> {
                     _showArchived
                         ? Icons.visibility_outlined
                         : Icons.archive_outlined,
-                    size: 16,
+                    size: 15,
                   ),
                   label: Text(_showArchived ? 'Show Active' : 'Archived'),
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    textStyle: GoogleFonts.plusJakartaSans(fontSize: 12, fontWeight: FontWeight.w600),
+                    visualDensity: VisualDensity.compact,
+                  ),
                 ),
                 FilledButton.icon(
                   onPressed: () => _showCourseDialog(),
-                  icon: const Icon(Icons.add, size: 16),
+                  icon: const Icon(Icons.add, size: 15),
                   label: const Text('Add Course'),
+                  style: FilledButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    textStyle: GoogleFonts.plusJakartaSans(fontSize: 12, fontWeight: FontWeight.w600),
+                    visualDensity: VisualDensity.compact,
+                  ),
                 ),
               ],
             ),
@@ -468,16 +478,44 @@ class CourseCard extends StatelessWidget {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final description = (course.description ?? '').trim();
 
-    return Card(
-      margin: const EdgeInsets.only(bottom: 12),
-      color: isDark ? AppColors.surfaceDark : Colors.white,
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      decoration: BoxDecoration(
+        color: isDark ? AppColors.surfaceDark : Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: isDark
+              ? AppColors.borderDark
+              : const Color(0xFFE8EDF5),
+        ),
+        boxShadow: isDark
+            ? null
+            : [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.04),
+                  blurRadius: 8,
+                  offset: const Offset(0, 2),
+                ),
+              ],
+      ),
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: AppColors.primary.withValues(alpha: 0.09),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Icon(Icons.book_outlined,
+                      size: 16, color: AppColors.primary),
+                ),
+                const SizedBox(width: 10),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -485,16 +523,25 @@ class CourseCard extends StatelessWidget {
                       Text(
                         course.name,
                         style: GoogleFonts.plusJakartaSans(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w600,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
                         ),
                       ),
-                      const SizedBox(height: 4),
-                      Text(
-                        course.code,
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 12,
-                          color: AppColors.textHintLight,
+                      const SizedBox(height: 3),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: AppColors.primary.withValues(alpha: 0.08),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Text(
+                          course.code,
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.primary,
+                          ),
                         ),
                       ),
                     ],
@@ -502,58 +549,80 @@ class CourseCard extends StatelessWidget {
                 ),
                 if (!course.isActive)
                   Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 8, vertical: 3),
                     decoration: BoxDecoration(
-                      color: Colors.grey.shade300,
-                      borderRadius: BorderRadius.circular(4),
+                      color: Colors.grey.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(
+                          color: Colors.grey.withValues(alpha: 0.30)),
                     ),
                     child: Text(
                       'Archived',
                       style: GoogleFonts.plusJakartaSans(
                         fontSize: 10,
                         fontWeight: FontWeight.w600,
-                        color: Colors.grey.shade700,
+                        color: isDark
+                            ? Colors.grey.shade400
+                            : Colors.grey.shade600,
                       ),
                     ),
                   ),
               ],
             ),
-            if (description.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(
-                  description,
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 13,
-                    color: AppColors.textHintLight,
-                  ),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
+            if (description.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text(
+                description,
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 12,
+                  color: isDark
+                      ? AppColors.textSecondaryDark
+                      : AppColors.textSecondaryLight,
+                  height: 1.4,
                 ),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
               ),
+            ],
             const SizedBox(height: 12),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
+            const Divider(height: 1),
+            const SizedBox(height: 10),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
               children: [
-                ElevatedButton.icon(
+                OutlinedButton.icon(
                   onPressed: onEdit,
-                  icon: const Icon(Icons.edit, size: 16),
+                  icon: const Icon(Icons.edit_outlined, size: 14),
                   label: const Text('Edit'),
-                ),
-                ElevatedButton.icon(
-                  onPressed: onArchive,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: course.isActive
-                        ? AppColors.warning
-                        : AppColors.success,
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 14, vertical: 7),
+                    textStyle: GoogleFonts.plusJakartaSans(
+                        fontSize: 12, fontWeight: FontWeight.w600),
+                    visualDensity: VisualDensity.compact,
                   ),
+                ),
+                const SizedBox(width: 8),
+                FilledButton.icon(
+                  onPressed: onArchive,
                   icon: Icon(
-                    course.isActive ? Icons.archive : Icons.unarchive,
-                    size: 16,
+                    course.isActive
+                        ? Icons.archive_outlined
+                        : Icons.unarchive_outlined,
+                    size: 14,
                   ),
                   label: Text(course.isActive ? 'Archive' : 'Unarchive'),
+                  style: FilledButton.styleFrom(
+                    backgroundColor:
+                        course.isActive ? AppColors.warning : AppColors.success,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 14, vertical: 7),
+                    textStyle: GoogleFonts.plusJakartaSans(
+                        fontSize: 12, fontWeight: FontWeight.w600),
+                    visualDensity: VisualDensity.compact,
+                  ),
                 ),
               ],
             ),

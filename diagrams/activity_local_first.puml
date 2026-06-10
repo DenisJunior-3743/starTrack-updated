@@ -1,0 +1,77 @@
+@startuml MUST_StarTrack_Activity_LocalFirst
+!theme plain
+skinparam shadowing false
+skinparam defaultFontName Segoe UI
+skinparam linetype ortho
+
+skinparam title {
+  BorderColor #4C5A67
+  BorderThickness 2
+  BorderRoundCorner 0
+  BackgroundColor #1F2A33
+  FontColor #FFFFFF
+  FontStyle bold
+  FontSize 14
+}
+
+skinparam swimlane {
+  BorderColor #4C5A67
+  BorderThickness 2
+  TitleFontColor #1F2A33
+  TitleFontStyle bold
+  TitleBackgroundColor #E8EDF2
+}
+
+skinparam activity {
+  BorderColor #4C5A67
+  BackgroundColor #FFFFFF
+  FontColor #1F2A33
+}
+
+skinparam activityDiamond {
+  BorderColor #4C5A67
+  BackgroundColor #EEF5FA
+  FontColor #1F2A33
+}
+
+title Activity Diagram — Local-first Processing Lifecycle
+
+|User|
+start
+:Perform action\n(post, message, request, update);
+
+|App UI / Cubit|
+:Validate input and permissions;
+
+|Local Data Layer|
+:Persist to SQLite via DAO;
+:Create sync_queue record;
+
+|User|
+:Receive immediate UI feedback;
+
+|Sync Engine|
+if (Connected and authenticated?) then (Yes)
+  :Pick queued jobs in order;
+  :Push to Firestore/Firebase services;
+  if (Push successful?) then (Yes)
+    :Mark sync status as synced;
+  else (No)
+    :Increment retry count;
+    :Schedule next retry (backoff);
+  endif
+else (No)
+  :Wait for connectivity/auth change;
+endif
+
+|Sync Engine|
+:Pull latest remote changes;
+
+|Local Data Layer|
+:Merge and refresh local cache;
+
+|App UI / Cubit|
+:Emit updated state to screens;
+stop
+
+@enduml

@@ -21,7 +21,7 @@
 
 abstract final class DatabaseSchema {
   static const String databaseName = 'must_startrack.db';
-  static const int databaseVersion = 14;
+  static const int databaseVersion = 17;
 
   // ── Table Names ────────────────────────────────────────────────────────────
   static const String tableUsers = 'users';
@@ -53,6 +53,9 @@ abstract final class DatabaseSchema {
   static const String tableDraftPosts = 'draft_posts';
   static const String tableAchievements = 'achievements';
   static const String tableRecommendationLogs = 'recommendation_logs';
+  static const String tableLecturerStudentRatings = 'lecturer_student_ratings';
+  static const String tableStudentRankSnapshots = 'student_rank_snapshots';
+  static const String tableProfileEvents = 'profile_events';
 
   // ─────────────────────────────────────────────────────────────────────────
   // CREATE TABLE STATEMENTS
@@ -609,6 +612,59 @@ abstract final class DatabaseSchema {
     )
   ''';
 
+  /// Lecturer Student Ratings — one excellence rating per lecturer/student.
+  static const String createLecturerStudentRatings = '''
+    CREATE TABLE IF NOT EXISTS $tableLecturerStudentRatings (
+      id            TEXT PRIMARY KEY,
+      lecturer_id   TEXT NOT NULL,
+      student_id    TEXT NOT NULL,
+      stars         INTEGER NOT NULL,
+      note          TEXT,
+      created_at    TEXT NOT NULL,
+      updated_at    TEXT NOT NULL,
+      sync_status   INTEGER NOT NULL DEFAULT 0,
+      UNIQUE (lecturer_id, student_id),
+      FOREIGN KEY (lecturer_id) REFERENCES $tableUsers(id) ON DELETE CASCADE,
+      FOREIGN KEY (student_id) REFERENCES $tableUsers(id) ON DELETE CASCADE
+    )
+  ''';
+
+  /// Student Rank Snapshots — daily point history for analytics line charts.
+  static const String createStudentRankSnapshots = '''
+    CREATE TABLE IF NOT EXISTS $tableStudentRankSnapshots (
+      id              TEXT PRIMARY KEY,
+      user_id         TEXT NOT NULL,
+      day             TEXT NOT NULL,
+      points          INTEGER NOT NULL DEFAULT 0,
+      score           REAL NOT NULL DEFAULT 0.0,
+      rank            INTEGER,
+      time_range      TEXT NOT NULL DEFAULT 'sprint',
+      breakdown       TEXT DEFAULT '{}',
+      calculated_at   TEXT NOT NULL,
+      sync_status     INTEGER NOT NULL DEFAULT 0,
+      UNIQUE (user_id, day, time_range),
+      FOREIGN KEY (user_id) REFERENCES $tableUsers(id) ON DELETE CASCADE
+    )
+  ''';
+
+  /// Profile Events — user-created story events with title, description, and media.
+  /// media_urls / media_types are parallel JSON arrays: one URL per entry.
+  /// media_types values: 'image' | 'video'
+  static const String createProfileEvents = '''
+    CREATE TABLE IF NOT EXISTS $tableProfileEvents (
+      id          TEXT PRIMARY KEY,
+      user_id     TEXT NOT NULL,
+      title       TEXT NOT NULL DEFAULT '',
+      description TEXT NOT NULL DEFAULT '',
+      media_urls  TEXT NOT NULL DEFAULT '[]',
+      media_types TEXT NOT NULL DEFAULT '[]',
+      created_at  TEXT NOT NULL,
+      updated_at  TEXT NOT NULL,
+      sync_status INTEGER NOT NULL DEFAULT 0,
+      FOREIGN KEY (user_id) REFERENCES $tableUsers(id) ON DELETE CASCADE
+    )
+  ''';
+
   /// Post Joins — tracks which users have joined an opportunity post.
   static const String createPostJoins = '''
     CREATE TABLE IF NOT EXISTS $tablePostJoins (
@@ -663,6 +719,13 @@ abstract final class DatabaseSchema {
     'CREATE INDEX IF NOT EXISTS idx_rec_logs_user ON $tableRecommendationLogs(user_id)',
     'CREATE INDEX IF NOT EXISTS idx_rec_logs_algo ON $tableRecommendationLogs(algorithm)',
     'CREATE INDEX IF NOT EXISTS idx_rec_logs_time ON $tableRecommendationLogs(logged_at DESC)',
+    'CREATE INDEX IF NOT EXISTS idx_lecturer_student_ratings_lecturer ON $tableLecturerStudentRatings(lecturer_id)',
+    'CREATE INDEX IF NOT EXISTS idx_lecturer_student_ratings_student ON $tableLecturerStudentRatings(student_id)',
+    'CREATE INDEX IF NOT EXISTS idx_lecturer_student_ratings_updated ON $tableLecturerStudentRatings(updated_at DESC)',
+    'CREATE INDEX IF NOT EXISTS idx_student_rank_snapshots_user_day ON $tableStudentRankSnapshots(user_id, day ASC)',
+    'CREATE INDEX IF NOT EXISTS idx_student_rank_snapshots_range ON $tableStudentRankSnapshots(time_range, calculated_at DESC)',
+    'CREATE INDEX IF NOT EXISTS idx_profile_events_user ON $tableProfileEvents(user_id)',
+    'CREATE INDEX IF NOT EXISTS idx_profile_events_created ON $tableProfileEvents(created_at DESC)',
   ];
 
   // ─────────────────────────────────────────────────────────────────────────
@@ -700,5 +763,8 @@ abstract final class DatabaseSchema {
     createAchievements,
     createPostJoins,
     createRecommendationLogs,
+    createLecturerStudentRatings,
+    createStudentRankSnapshots,
+    createProfileEvents,
   ];
 }

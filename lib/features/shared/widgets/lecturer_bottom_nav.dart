@@ -111,7 +111,7 @@ class LecturerBottomNav extends StatelessWidget {
             ),
             Expanded(
               child: _LecturerNavItem(
-                icon: Icons.emoji_events_rounded,
+                icon: Icons.leaderboard_rounded,
                 label: 'Leaderboard',
                 active: activeTab == LecturerNavTab.leaderboard,
                 onTap: onLeaderboardTap,

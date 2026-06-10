@@ -1,4 +1,4 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../../../core/constants/app_colors.dart';
@@ -9,6 +9,7 @@ import '../../../data/local/dao/post_dao.dart';
 import '../../../data/local/dao/sync_queue_dao.dart';
 import '../../../data/local/dao/user_dao.dart';
 import '../../../data/models/post_model.dart';
+import '../../../data/remote/firestore_service.dart';
 import '../../../data/remote/sync_service.dart';
 
 class SuspicionScoreScreen extends StatefulWidget {
@@ -77,8 +78,11 @@ class _SuspicionScoreScreenState extends State<SuspicionScoreScreen> {
     final base = (reports * 14).clamp(5, 90);
 
     final map = <String, int>{
-      'Inappropriate Media': reason.contains('inappropriate') ? base : (base ~/ 3),
-      'External Link Safety': reason.contains('link') || reason.contains('fake') ? base : (base ~/ 3),
+      'Inappropriate Media':
+          reason.contains('inappropriate') ? base : (base ~/ 3),
+      'External Link Safety': reason.contains('link') || reason.contains('fake')
+          ? base
+          : (base ~/ 3),
       'Hate Speech': reason.contains('hate') ? base : (base ~/ 4),
       'Spam / Bot Signals': reason.contains('spam') ? base : (base ~/ 3),
     };
@@ -98,10 +102,12 @@ class _SuspicionScoreScreenState extends State<SuspicionScoreScreen> {
         operation: 'update',
         entity: 'posts',
         entityId: updated.id,
-        payload: updated.copyWith(
-          moderationStatus: ModerationStatus.approved,
-          updatedAt: DateTime.now(),
-        ).toMap(),
+        payload: updated
+            .copyWith(
+              moderationStatus: ModerationStatus.approved,
+              updatedAt: DateTime.now(),
+            )
+            .toMap(),
       );
     }
     await _syncService.processPendingSync();
@@ -111,20 +117,34 @@ class _SuspicionScoreScreenState extends State<SuspicionScoreScreen> {
   Future<void> _deletePost() async {
     final post = _post;
     if (post == null) return;
-    await _postDao.archivePost(post.id);
-    final updated = await _postDao.getPostById(post.id);
-    if (updated != null) {
-      await _syncQueueDao.enqueue(
-        operation: 'update',
-        entity: 'posts',
-        entityId: updated.id,
-        payload: updated.copyWith(
-          isArchived: true,
-          updatedAt: DateTime.now(),
-        ).toMap(),
-      );
-    }
-    await _syncService.processPendingSync();
+
+    final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Permanently delete project?'),
+            content: Text(
+              'This will delete "${post.title}" and related comments, views, ratings, applications, requests, reports, and analytics records from Firestore.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: AppColors.danger,
+                ),
+                onPressed: () => Navigator.of(ctx).pop(true),
+                child: const Text('Delete permanently'),
+              ),
+            ],
+          ),
+        ) ??
+        false;
+    if (!confirmed) return;
+
+    await sl<FirestoreService>().deletePostCascade(post.id);
+    await _postDao.deletePost(post.id);
     await _load();
   }
 
@@ -260,7 +280,8 @@ class _SuspicionScoreScreenState extends State<SuspicionScoreScreen> {
                         Expanded(
                           child: Text(
                             entry.key,
-                            style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w700),
+                            style: GoogleFonts.plusJakartaSans(
+                                fontWeight: FontWeight.w700),
                           ),
                         ),
                         Text(
@@ -297,7 +318,8 @@ class _SuspicionScoreScreenState extends State<SuspicionScoreScreen> {
                   onPressed: _approve,
                   icon: const Icon(Icons.verified_rounded),
                   label: const Text('Approve'),
-                  style: FilledButton.styleFrom(backgroundColor: AppColors.mustGreen),
+                  style: FilledButton.styleFrom(
+                      backgroundColor: AppColors.mustGreen),
                 ),
               ),
               const SizedBox(width: 8),
@@ -306,7 +328,8 @@ class _SuspicionScoreScreenState extends State<SuspicionScoreScreen> {
                   onPressed: _deletePost,
                   icon: const Icon(Icons.delete_forever_rounded),
                   label: const Text('Delete'),
-                  style: FilledButton.styleFrom(backgroundColor: AppColors.danger),
+                  style:
+                      FilledButton.styleFrom(backgroundColor: AppColors.danger),
                 ),
               ),
               const SizedBox(width: 8),

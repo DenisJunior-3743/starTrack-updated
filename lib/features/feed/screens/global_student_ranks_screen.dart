@@ -1,15 +1,22 @@
+// ignore_for_file: experimental_member_use
+
 import 'dart:async';
+import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:just_audio/just_audio.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../../../core/constants/app_colors.dart';
-import '../../../core/constants/app_dimensions.dart';
 import '../../../core/di/injection_container.dart';
 import '../../../core/router/route_names.dart';
 import '../../../data/local/dao/comment_dao.dart';
+import '../../../data/local/dao/lecturer_student_rating_dao.dart';
 import '../../../data/local/dao/post_dao.dart';
+import '../../../data/local/dao/student_rank_snapshot_dao.dart';
 import '../../../data/local/dao/user_dao.dart';
 import '../../../data/models/post_model.dart';
 import '../../../data/models/user_model.dart';
@@ -72,7 +79,7 @@ class GlobalStudentRanksScreen extends StatefulWidget {
 enum _LeaderboardTimeRange { sprint, term, allTime }
 
 class _GlobalStudentRanksScreenState extends State<GlobalStudentRanksScreen> {
-  static const String _defaultFaculty = 'Faculty of Computing and Informatic';
+  static const String _defaultFaculty = 'Faculty of Computing and Informatics';
   static const int _studentLoadLimit = 5000;
   static const int _projectSignalLimit = 800;
   static const int _localProjectSignalLimit = 320;
@@ -83,7 +90,9 @@ class _GlobalStudentRanksScreenState extends State<GlobalStudentRanksScreen> {
   final _userDao = sl<UserDao>();
   final _postDao = sl<PostDao>();
   final _commentDao = sl<CommentDao>();
+  final _lecturerRatingDao = sl<LecturerStudentRatingDao>();
   final _recommenderService = sl<RecommenderService>();
+  late final ValueNotifier<int> _ratingVersionNotifier;
 
   bool _loading = true;
   bool _refreshingSignals = false;
@@ -92,6 +101,7 @@ class _GlobalStudentRanksScreenState extends State<GlobalStudentRanksScreen> {
   List<PostModel> _projectPosts = const [];
   Map<String, int> _followerCountsIndex = const <String, int>{};
   Map<String, double> _commentSentimentByStudent = const <String, double>{};
+  Map<String, double> _lecturerRatingByStudent = const <String, double>{};
 
   _LeaderboardTimeRange _timeRange = _LeaderboardTimeRange.sprint;
   late String _selectedFaculty;
@@ -100,13 +110,188 @@ class _GlobalStudentRanksScreenState extends State<GlobalStudentRanksScreen> {
   List<String> _facultyNames = const <String>[];
   int _loadVersion = 0;
 
+  // ── Gamification: points-change detection ──────────────────────────────────
+  Map<String, int> _previousPoints = {};
+  Map<String, int> _pointsDeltas = {};
+  Map<String, Key> _deltaAnimKeys = {};
+  late final AudioPlayer _sfxPlayer;
+  late final Uint8List _gainToneBytes;
+  late final Uint8List _lossToneBytes;
   @override
   void initState() {
     super.initState();
     _selectedFaculty = widget.initialFaculty.trim().isEmpty
         ? 'All Faculties'
         : widget.initialFaculty.trim();
+    _ratingVersionNotifier =
+        sl<ValueNotifier<int>>(instanceName: 'lecturerRatingVersion');
+    _ratingVersionNotifier.addListener(_onRatingVersionChanged);
+    _sfxPlayer = AudioPlayer();
+    _gainToneBytes = _generateWavTone(880, 0.18);
+    _lossToneBytes = _generateWavTone(220, 0.28);
     _loadFacultiesAndUsers();
+  }
+
+  @override
+  void dispose() {
+    _ratingVersionNotifier.removeListener(_onRatingVersionChanged);
+    _sfxPlayer.dispose();
+    super.dispose();
+  }
+
+  // ── Tone synthesis ─────────────────────────────────────────────────────────
+
+  static Uint8List _generateWavTone(double frequency, double duration) {
+    const sampleRate = 44100;
+    final numSamples = (sampleRate * duration).round();
+    final buf = ByteData(44 + numSamples * 2);
+    var o = 0;
+
+    // RIFF header
+    for (final b in [0x52, 0x49, 0x46, 0x46]) {
+      buf.setUint8(o++, b);
+    }
+    buf.setUint32(o, 36 + numSamples * 2, Endian.little);
+    o += 4;
+    for (final b in [0x57, 0x41, 0x56, 0x45]) {
+      buf.setUint8(o++, b);
+    }
+    // fmt chunk
+    for (final b in [0x66, 0x6D, 0x74, 0x20]) {
+      buf.setUint8(o++, b);
+    }
+    buf.setUint32(o, 16, Endian.little);
+    o += 4;
+    buf.setUint16(o, 1, Endian.little);
+    o += 2; // PCM
+    buf.setUint16(o, 1, Endian.little);
+    o += 2; // mono
+    buf.setUint32(o, sampleRate, Endian.little);
+    o += 4;
+    buf.setUint32(o, sampleRate * 2, Endian.little);
+    o += 4;
+    buf.setUint16(o, 2, Endian.little);
+    o += 2;
+    buf.setUint16(o, 16, Endian.little);
+    o += 2;
+    // data chunk
+    for (final b in [0x64, 0x61, 0x74, 0x61]) {
+      buf.setUint8(o++, b);
+    }
+    buf.setUint32(o, numSamples * 2, Endian.little);
+    o += 4;
+
+    const fadeLen = 882; // 20ms fade
+    for (var i = 0; i < numSamples; i++) {
+      final t = i / sampleRate;
+      final env = i < fadeLen
+          ? i / fadeLen
+          : (numSamples - i) < fadeLen
+              ? (numSamples - i) / fadeLen
+              : 1.0;
+      final sample =
+          (math.sin(2 * math.pi * frequency * t) * env * 0.65 * 32767)
+              .round()
+              .clamp(-32768, 32767);
+      buf.setInt16(o, sample, Endian.little);
+      o += 2;
+    }
+    return buf.buffer.asUint8List();
+  }
+
+  Future<void> _playTone(Uint8List bytes) async {
+    try {
+      await _sfxPlayer.setAudioSource(_WavBytesSource(bytes));
+      await _sfxPlayer.seek(Duration.zero);
+      unawaited(_sfxPlayer.play());
+    } catch (_) {}
+  }
+
+  // ── Points-change detection & animation trigger ──────────────────────────
+
+  void _detectDeltas() {
+    final current = <String, int>{
+      for (final row in _baseUsers) row.user.id: _pointsFor(row),
+    };
+
+    if (_previousPoints.isEmpty) {
+      _previousPoints = current;
+      return;
+    }
+
+    final newDeltas = <String, int>{};
+    bool hasGain = false;
+
+    for (final entry in current.entries) {
+      final prev = _previousPoints[entry.key];
+      if (prev != null && prev != entry.value) {
+        final delta = entry.value - prev;
+        newDeltas[entry.key] = delta;
+        if (delta > 0) hasGain = true;
+      }
+    }
+
+    _previousPoints = current;
+    if (newDeltas.isEmpty) return;
+
+    // Tactile + audio feedback
+    if (hasGain) {
+      HapticFeedback.lightImpact();
+      unawaited(_playTone(_gainToneBytes));
+    } else {
+      HapticFeedback.heavyImpact();
+      unawaited(_playTone(_lossToneBytes));
+    }
+
+    final freshKeys = <String, Key>{
+      for (final id in newDeltas.keys) id: UniqueKey(),
+    };
+
+    setState(() {
+      _pointsDeltas = {..._pointsDeltas, ...newDeltas};
+      _deltaAnimKeys = {..._deltaAnimKeys, ...freshKeys};
+    });
+
+    // Clear after animation completes
+    Future.delayed(const Duration(milliseconds: 2800), () {
+      if (!mounted) return;
+      setState(() {
+        for (final id in newDeltas.keys) {
+          _pointsDeltas.remove(id);
+        }
+      });
+    });
+  }
+
+  void _onRatingVersionChanged() {
+    if (!mounted) return;
+    // Defer to a post-frame callback so we never call setState inside a
+    // synchronous ValueNotifier notification that fires during a build phase.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _refreshLecturerRatings();
+    });
+  }
+
+  /// Re-fetches lecturer ratings from the local DAO and re-ranks the current
+  /// users without a full network reload. Called whenever a lecturer edits a
+  /// student star rating.
+  Future<void> _refreshLecturerRatings() async {
+    final fresh = await _loadLocalLecturerRatings();
+    if (!mounted) return;
+    final currentUsers = _baseUsers.map((r) => r.user).toList();
+    if (currentUsers.isEmpty) return;
+    final reranked = _rankStudents(
+      currentUsers,
+      projectPosts: _projectPosts,
+      followerCounts: _followerCountsIndex,
+      commentSentimentByStudent: _commentSentimentByStudent,
+      lecturerRatingByStudent: fresh,
+    );
+    setState(() {
+      _lecturerRatingByStudent = fresh;
+      _baseUsers = reranked;
+    });
   }
 
   Future<void> _loadFacultiesAndUsers() async {
@@ -153,6 +338,35 @@ class _GlobalStudentRanksScreenState extends State<GlobalStudentRanksScreen> {
           '[MobileGlobalRank] local project signals unavailable: $error');
       return const <PostModel>[];
     }
+  }
+
+  Future<Map<String, double>> _loadLocalLecturerRatings() async {
+    try {
+      return await _lecturerRatingDao.getAverageRatingScoreByStudent();
+    } catch (error) {
+      debugPrint(
+          '[MobileGlobalRank] local lecturer ratings unavailable: $error');
+      return const <String, double>{};
+    }
+  }
+
+  Map<String, double> _averageRemoteLecturerRatings(
+    List<dynamic> ratings,
+  ) {
+    final sums = <String, double>{};
+    final counts = <String, int>{};
+    for (final rating in ratings) {
+      final studentId = rating.studentId.toString().trim();
+      if (studentId.isEmpty) continue;
+      sums[studentId] = (sums[studentId] ?? 0) + rating.stars;
+      counts[studentId] = (counts[studentId] ?? 0) + 1;
+    }
+    return {
+      for (final entry in sums.entries)
+        entry.key: ((entry.value / (counts[entry.key] ?? 1)) / 5.0)
+            .clamp(0.0, 1.0)
+            .toDouble(),
+    };
   }
 
   Future<T> _safeLoad<T>(
@@ -216,6 +430,7 @@ class _GlobalStudentRanksScreenState extends State<GlobalStudentRanksScreen> {
     required List<PostModel> projectPosts,
     required Map<String, int> followerCounts,
     required Map<String, double> commentSentimentByStudent,
+    required Map<String, double> lecturerRatingByStudent,
   }) {
     return users
         .map(
@@ -228,6 +443,7 @@ class _GlobalStudentRanksScreenState extends State<GlobalStudentRanksScreen> {
               projectPosts: projectPosts,
               followerCounts: followerCounts,
               commentSentimentByStudent: commentSentimentByStudent,
+              lecturerRatingByStudent: lecturerRatingByStudent,
             ),
           ),
         )
@@ -240,6 +456,7 @@ class _GlobalStudentRanksScreenState extends State<GlobalStudentRanksScreen> {
     required List<PostModel> projectPosts,
     required Map<String, int> followerCounts,
     required Map<String, double> commentSentimentByStudent,
+    required Map<String, double> lecturerRatingByStudent,
     required bool loading,
     required bool refreshingSignals,
   }) {
@@ -248,12 +465,48 @@ class _GlobalStudentRanksScreenState extends State<GlobalStudentRanksScreen> {
       _projectPosts = projectPosts;
       _followerCountsIndex = followerCounts;
       _commentSentimentByStudent = commentSentimentByStudent;
+      _lecturerRatingByStudent = lecturerRatingByStudent;
       _baseUsers = ranked;
       _selectedFaculty = _resolveInitialFaculty(ranked);
       _loading = loading;
       _refreshingSignals = refreshingSignals;
       _error = null;
     });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _detectDeltas();
+    });
+    _saveCurrentUserRankSnapshot(ranked);
+  }
+
+  void _saveCurrentUserRankSnapshot(List<_RankedUser> ranked) {
+    final currentUserId = sl<AuthCubit>().currentUser?.id;
+    if (currentUserId == null || currentUserId.trim().isEmpty) return;
+    _RankedUser? row;
+    for (final item in ranked) {
+      if (item.user.id == currentUserId) {
+        row = item;
+        break;
+      }
+    }
+    if (row == null) return;
+
+    final score = _recommenderService.computeGlobalStudentRankScore(
+      student: row.user,
+      projects: _projectPosts,
+      followerCount: _followerCountsIndex[row.user.id] ?? 0,
+      aiCommentSentiment: _commentSentimentByStudent[row.user.id],
+      lecturerStudentRating: _lecturerRatingByStudent[row.user.id],
+    );
+    unawaited(
+      sl<StudentRankSnapshotDao>().upsertSnapshot(
+        userId: row.user.id,
+        day: DateTime.now(),
+        points: _pointsFor(row),
+        score: score.score,
+        timeRange: _sharedTimeRange.name,
+        breakdown: score.breakdown,
+      ),
+    );
   }
 
   void _finishSignalRefresh(int loadVersion) {
@@ -279,9 +532,11 @@ class _GlobalStudentRanksScreenState extends State<GlobalStudentRanksScreen> {
       final localStudentsFuture = _loadLocalStudents();
       final localProjectsFuture =
           _loadLocalProjectPosts(limit: _localProjectSignalLimit);
+      final localLecturerRatingsFuture = _loadLocalLecturerRatings();
 
       final localStudents = await localStudentsFuture;
       final localProjects = await localProjectsFuture;
+      final localLecturerRatings = await localLecturerRatingsFuture;
       if (!mounted || loadVersion != _loadVersion) return;
 
       final showedLocal = localStudents.isNotEmpty;
@@ -291,6 +546,7 @@ class _GlobalStudentRanksScreenState extends State<GlobalStudentRanksScreen> {
           projectPosts: localProjects,
           followerCounts: _followerCountsIndex,
           commentSentimentByStudent: _commentSentimentByStudent,
+          lecturerRatingByStudent: localLecturerRatings,
         );
         debugPrint(
           '[MobileGlobalRank] fast local users=${localStudents.length} projects=${localProjects.length}',
@@ -301,6 +557,7 @@ class _GlobalStudentRanksScreenState extends State<GlobalStudentRanksScreen> {
           projectPosts: localProjects,
           followerCounts: _followerCountsIndex,
           commentSentimentByStudent: _commentSentimentByStudent,
+          lecturerRatingByStudent: localLecturerRatings,
           loading: false,
           refreshingSignals: true,
         );
@@ -310,6 +567,7 @@ class _GlobalStudentRanksScreenState extends State<GlobalStudentRanksScreen> {
         loadVersion,
         localStudents: localStudents,
         localProjects: localProjects,
+        localLecturerRatings: localLecturerRatings,
         showBlockingLoader: !showedLocal && !hadRows,
       );
     } catch (e) {
@@ -328,6 +586,7 @@ class _GlobalStudentRanksScreenState extends State<GlobalStudentRanksScreen> {
     int loadVersion, {
     required List<UserModel> localStudents,
     required List<PostModel> localProjects,
+    required Map<String, double> localLecturerRatings,
     required bool showBlockingLoader,
   }) async {
     if (!mounted || loadVersion != _loadVersion) return;
@@ -353,14 +612,24 @@ class _GlobalStudentRanksScreenState extends State<GlobalStudentRanksScreen> {
       () => _firestore.getFollowerCountIndex(limit: _studentLoadLimit),
       _followerCountsIndex,
     );
+    final remoteLecturerRatingsFuture = _safeLoad<List<dynamic>>(
+      'lecturer student ratings',
+      () => _firestore.getLecturerStudentRatings(),
+      const <dynamic>[],
+    );
 
     final remoteUsers = await remoteUsersFuture;
     final remotePosts = await remotePostsFuture;
     final followerCounts = await followerCountsFuture;
+    final remoteLecturerRatings = await remoteLecturerRatingsFuture;
     if (!mounted || loadVersion != _loadVersion) return;
 
     final users = _mergeEligibleStudents(localStudents, remoteUsers);
     final projectPosts = _mergeProjectSignals(localProjects, remotePosts);
+    final lecturerRatings = {
+      ...localLecturerRatings,
+      ..._averageRemoteLecturerRatings(remoteLecturerRatings),
+    };
 
     if (users.isEmpty) {
       setState(() {
@@ -376,6 +645,7 @@ class _GlobalStudentRanksScreenState extends State<GlobalStudentRanksScreen> {
       projectPosts: projectPosts,
       followerCounts: followerCounts,
       commentSentimentByStudent: _commentSentimentByStudent,
+      lecturerRatingByStudent: lecturerRatings,
     );
 
     debugPrint(
@@ -387,6 +657,7 @@ class _GlobalStudentRanksScreenState extends State<GlobalStudentRanksScreen> {
       projectPosts: projectPosts,
       followerCounts: followerCounts,
       commentSentimentByStudent: _commentSentimentByStudent,
+      lecturerRatingByStudent: lecturerRatings,
       loading: false,
       refreshingSignals: true,
     );
@@ -397,6 +668,7 @@ class _GlobalStudentRanksScreenState extends State<GlobalStudentRanksScreen> {
         users: users,
         projectPosts: projectPosts,
         followerCounts: followerCounts,
+        lecturerRatingByStudent: lecturerRatings,
       ),
     );
   }
@@ -406,6 +678,7 @@ class _GlobalStudentRanksScreenState extends State<GlobalStudentRanksScreen> {
     required List<UserModel> users,
     required List<PostModel> projectPosts,
     required Map<String, int> followerCounts,
+    required Map<String, double> lecturerRatingByStudent,
   }) async {
     final commentProjects = _commentSignalProjects(projectPosts);
     if (commentProjects.isEmpty) {
@@ -446,6 +719,7 @@ class _GlobalStudentRanksScreenState extends State<GlobalStudentRanksScreen> {
       projectPosts: projectPosts,
       followerCounts: followerCounts,
       commentSentimentByStudent: commentSentiment,
+      lecturerRatingByStudent: lecturerRatingByStudent,
     );
 
     debugPrint(
@@ -457,6 +731,7 @@ class _GlobalStudentRanksScreenState extends State<GlobalStudentRanksScreen> {
       projectPosts: projectPosts,
       followerCounts: followerCounts,
       commentSentimentByStudent: commentSentiment,
+      lecturerRatingByStudent: lecturerRatingByStudent,
       loading: false,
       refreshingSignals: false,
     );
@@ -499,6 +774,7 @@ class _GlobalStudentRanksScreenState extends State<GlobalStudentRanksScreen> {
     List<PostModel>? projectPosts,
     Map<String, int>? followerCounts,
     Map<String, double>? commentSentimentByStudent,
+    Map<String, double>? lecturerRatingByStudent,
   }) {
     return _recommenderService
         .computeGlobalStudentRankScore(
@@ -507,6 +783,8 @@ class _GlobalStudentRanksScreenState extends State<GlobalStudentRanksScreen> {
           followerCount: (followerCounts ?? _followerCountsIndex)[user.id] ?? 0,
           aiCommentSentiment: (commentSentimentByStudent ??
               _commentSentimentByStudent)[user.id],
+          lecturerStudentRating:
+              (lecturerRatingByStudent ?? _lecturerRatingByStudent)[user.id],
         )
         .score;
   }
@@ -606,11 +884,11 @@ class _GlobalStudentRanksScreenState extends State<GlobalStudentRanksScreen> {
       );
     }).toList()
       ..sort((a, b) {
-        final scoreCompare = b.baseScore.compareTo(a.baseScore);
-        if (scoreCompare != 0) return scoreCompare;
-
         final pointsCompare = b.points.compareTo(a.points);
         if (pointsCompare != 0) return pointsCompare;
+
+        final scoreCompare = b.baseScore.compareTo(a.baseScore);
+        if (scoreCompare != 0) return scoreCompare;
 
         return b.user.updatedAt.compareTo(a.user.updatedAt);
       });
@@ -659,11 +937,6 @@ class _GlobalStudentRanksScreenState extends State<GlobalStudentRanksScreen> {
     final bgBottom = isDark ? const Color(0xFF030D27) : const Color(0xFFECF3FF);
     final fgPrimary = isDark ? Colors.white : const Color(0xFF0F172A);
     final fgSecondary = isDark ? Colors.white70 : const Color(0xFF64748B);
-    final pillBg = isDark
-        ? Colors.white.withValues(alpha: 0.10)
-        : Colors.white.withValues(alpha: 0.82);
-    final pillBorder =
-        isDark ? Colors.white.withValues(alpha: 0.12) : const Color(0xFFE2E8F0);
 
     final rankedByFaculty = _rankedByFaculty;
     final ranked = _ranked;
@@ -693,16 +966,48 @@ class _GlobalStudentRanksScreenState extends State<GlobalStudentRanksScreen> {
         backgroundColor: Colors.transparent,
         elevation: 0,
         scrolledUnderElevation: 0,
+        flexibleSpace: Container(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: isDark
+                  ? [const Color(0xFF0B1222), const Color(0xFF061845)]
+                  : [const Color(0xFFEEF4FF), const Color(0xFFE0EAFF)],
+            ),
+            border: Border(
+              bottom: BorderSide(
+                color: isDark
+                    ? Colors.white.withValues(alpha: 0.06)
+                    : AppColors.primary.withValues(alpha: 0.10),
+              ),
+            ),
+          ),
+        ),
         leading: IconButton(
-          icon: Icon(Icons.arrow_back_ios_new_rounded, color: fgPrimary),
-          onPressed: () {
-            context.go(RouteNames.home);
-          },
+          icon: Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              color: isDark
+                  ? Colors.white.withValues(alpha: 0.08)
+                  : AppColors.primary.withValues(alpha: 0.09),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(
+              Icons.arrow_back_ios_new_rounded,
+              size: 17,
+              color: isDark ? Colors.white : AppColors.primary,
+            ),
+          ),
+          onPressed: () => context.go(RouteNames.home),
         ),
         title: Text(
           widget.title,
-          style: GoogleFonts.plusJakartaSans(
+          style: GoogleFonts.spaceGrotesk(
+            fontSize: 18,
             fontWeight: FontWeight.w700,
+            letterSpacing: -0.3,
             color: fgPrimary,
           ),
         ),
@@ -733,257 +1038,303 @@ class _GlobalStudentRanksScreenState extends State<GlobalStudentRanksScreen> {
               left: -86,
               child: _GlowBlob(color: Color(0x221152D4)),
             ),
-            _loading
-                ? const Center(child: CircularProgressIndicator())
-                : _error != null
-                    ? Center(
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 24),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(Icons.error_outline_rounded,
-                                  color: Colors.white54, size: 48),
-                              const SizedBox(height: 12),
-                              Text(
-                                _error!,
-                                textAlign: TextAlign.center,
-                                style: GoogleFonts.plusJakartaSans(
-                                  color: fgSecondary,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              const SizedBox(height: 16),
-                              FilledButton.icon(
-                                onPressed: _loadUsers,
-                                icon: const Icon(Icons.refresh_rounded),
-                                label: const Text('Retry'),
-                              ),
-                            ],
-                          ),
-                        ),
-                      )
-                    : Column(
-                        children: [
-                          const SizedBox(height: 8),
-                          // Faculty pill selector
-                          Center(
-                            child: ConstrainedBox(
-                              constraints: BoxConstraints(
-                                maxWidth: MediaQuery.sizeOf(context).width - 32,
-                              ),
-                              child: Container(
-                                margin:
-                                    const EdgeInsets.symmetric(horizontal: 16),
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 12, vertical: 4),
-                                decoration: BoxDecoration(
-                                  color: pillBg,
-                                  borderRadius: BorderRadius.circular(999),
-                                  border: Border.all(color: pillBorder),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.max,
+            // ── Main layout: sticky controls + scrollable content ──────
+            Column(
+              children: [
+                _FilterBar(
+                  selectedFaculty: _selectedFaculty,
+                  facultyOptions: _facultyOptions,
+                  timeRange: _timeRange,
+                  refreshingSignals: _refreshingSignals,
+                  monthLabel: widget.monthTabLabel,
+                  semesterLabel: widget.semesterTabLabel,
+                  allTimeLabel: widget.allTimeTabLabel,
+                  searchHint: widget.searchHint,
+                  onFacultyChanged: (v) => setState(() => _selectedFaculty = v),
+                  onTimeRangeChanged: (v) => setState(() => _timeRange = v),
+                  onSearchChanged: (v) => setState(() => _searchQuery = v),
+                ),
+                Expanded(
+                  child: _loading
+                      ? const Center(child: CircularProgressIndicator())
+                      : _error != null
+                          ? Center(
+                              child: Padding(
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 24),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    Expanded(
-                                      child: Text(
-                                        _selectedFaculty,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: GoogleFonts.plusJakartaSans(
-                                          color: fgPrimary,
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w700,
-                                        ),
+                                    const Icon(Icons.error_outline_rounded,
+                                        color: Colors.white54, size: 48),
+                                    const SizedBox(height: 12),
+                                    Text(
+                                      _error!,
+                                      textAlign: TextAlign.center,
+                                      style: GoogleFonts.plusJakartaSans(
+                                        color: fgSecondary,
+                                        fontWeight: FontWeight.w600,
                                       ),
                                     ),
-                                    PopupMenuButton<String>(
-                                      color: isDark
-                                          ? const Color(0xFF0D1A43)
-                                          : Colors.white,
-                                      tooltip: 'Select faculty',
-                                      icon: Icon(
-                                        Icons.filter_list_rounded,
-                                        color: fgPrimary,
-                                        size: 18,
-                                      ),
-                                      onSelected: (value) {
-                                        setState(
-                                            () => _selectedFaculty = value);
-                                      },
-                                      itemBuilder: (context) {
-                                        return _facultyOptions
-                                            .map(
-                                              (f) => PopupMenuItem<String>(
-                                                value: f,
-                                                child: Text(
-                                                  f,
-                                                  style: GoogleFonts
-                                                      .plusJakartaSans(
-                                                    color: fgPrimary,
-                                                    fontWeight: FontWeight.w600,
-                                                  ),
-                                                ),
-                                              ),
-                                            )
-                                            .toList(growable: false);
-                                      },
+                                    const SizedBox(height: 16),
+                                    FilledButton.icon(
+                                      onPressed: _loadUsers,
+                                      icon: const Icon(Icons.refresh_rounded),
+                                      label: const Text('Retry'),
                                     ),
                                   ],
                                 ),
                               ),
-                            ),
-                          ),
-                          if (widget.showCurrentFacultyName) ...[
-                            const SizedBox(height: 4),
-                            Text(
-                              _selectedFaculty,
-                              textAlign: TextAlign.center,
-                              style: GoogleFonts.plusJakartaSans(
-                                color: fgPrimary,
-                                fontSize: 15,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ],
-                          const SizedBox(height: 8),
-                          // Time range tabs
-                          _TimeRangeTabs(
-                            value: _timeRange,
-                            monthLabel: widget.monthTabLabel,
-                            semesterLabel: widget.semesterTabLabel,
-                            allTimeLabel: widget.allTimeTabLabel,
-                            onChanged: (next) =>
-                                setState(() => _timeRange = next),
-                          ),
-                          const SizedBox(height: 10),
-                          // Search field
-                          Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 16),
-                            child: TextField(
-                              onChanged: (v) =>
-                                  setState(() => _searchQuery = v),
-                              textAlign: TextAlign.center,
-                              style:
-                                  GoogleFonts.plusJakartaSans(color: fgPrimary),
-                              decoration: InputDecoration(
-                                hintText: widget.searchHint,
-                                hintStyle: GoogleFonts.plusJakartaSans(
-                                  color: fgSecondary,
-                                ),
-                                prefixIcon: Icon(Icons.search_rounded,
-                                    color: fgSecondary),
-                                filled: true,
-                                fillColor: pillBg,
-                                border: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(
-                                      AppDimensions.radiusFull),
-                                  borderSide: BorderSide(color: pillBorder),
-                                ),
-                                enabledBorder: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(
-                                      AppDimensions.radiusFull),
-                                  borderSide: BorderSide(color: pillBorder),
-                                ),
-                                focusedBorder: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(
-                                      AppDimensions.radiusFull),
-                                  borderSide: BorderSide(
-                                    color: AppColors.primary
-                                        .withValues(alpha: 0.45),
-                                  ),
-                                ),
-                                contentPadding: const EdgeInsets.symmetric(
-                                  horizontal: 14,
-                                  vertical: 12,
-                                ),
-                              ),
-                            ),
-                          ),
-                          AnimatedSwitcher(
-                            duration: const Duration(milliseconds: 180),
-                            child: _refreshingSignals
-                                ? Padding(
-                                    key: const ValueKey('rank-refreshing'),
-                                    padding:
-                                        const EdgeInsets.fromLTRB(24, 8, 24, 0),
-                                    child: ClipRRect(
-                                      borderRadius: BorderRadius.circular(999),
-                                      child: LinearProgressIndicator(
-                                        minHeight: 2,
-                                        backgroundColor: isDark
-                                            ? Colors.white.withValues(
-                                                alpha: 0.08,
-                                              )
-                                            : const Color(0xFFE2E8F0),
-                                        valueColor:
-                                            AlwaysStoppedAnimation<Color>(
-                                          AppColors.primary.withValues(
-                                            alpha: 0.85,
+                            )
+                          : RefreshIndicator(
+                              onRefresh: _loadUsers,
+                              child: ListView(
+                                physics: const AlwaysScrollableScrollPhysics(),
+                                padding:
+                                    const EdgeInsets.fromLTRB(14, 10, 14, 20),
+                                children: [
+                                  if (ranked.isEmpty)
+                                    Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                          vertical: 56),
+                                      child: Center(
+                                        child: Text(
+                                          widget.emptyStateText,
+                                          style: GoogleFonts.plusJakartaSans(
+                                            color: fgSecondary,
+                                            fontSize: 14,
+                                            fontWeight: FontWeight.w600,
                                           ),
                                         ),
                                       ),
+                                    )
+                                  else ...[
+                                    _TopPodium(
+                                      top3: top3,
+                                      onAction: _onCardAction,
+                                      pointsDeltas: _pointsDeltas,
+                                      deltaAnimKeys: _deltaAnimKeys,
                                     ),
-                                  )
-                                : const SizedBox(
-                                    key: ValueKey('rank-idle'),
-                                    height: 10,
-                                  ),
-                          ),
-                          const SizedBox(height: 12),
-                          // Main content list
-                          Expanded(
-                            child: ranked.isEmpty
-                                ? Center(
-                                    child: Text(
-                                      widget.emptyStateText,
-                                      style: GoogleFonts.plusJakartaSans(
-                                        color: fgSecondary,
-                                        fontSize: 14,
-                                        fontWeight: FontWeight.w600,
-                                      ),
+                                    const SizedBox(height: 10),
+                                    _RanksCard(
+                                      entries: rest,
+                                      currentUserId: currentUserId,
+                                      onAction: _onCardAction,
+                                      pointsDeltas: _pointsDeltas,
+                                      deltaAnimKeys: _deltaAnimKeys,
                                     ),
-                                  )
-                                : RefreshIndicator(
-                                    onRefresh: _loadUsers,
-                                    child: ListView(
-                                      padding: const EdgeInsets.fromLTRB(
-                                          14, 0, 14, 16),
-                                      children: [
-                                        _TopPodium(
-                                            top3: top3,
-                                            onAction: _onCardAction),
-                                        const SizedBox(height: 10),
-                                        _RanksCard(
-                                          entries: rest,
-                                          currentUserId: currentUserId,
-                                          onAction: _onCardAction,
-                                        ),
-                                        const SizedBox(height: 10),
-                                        _MyRankCard(
-                                          rank: myRank,
-                                          title: currentUserId != null &&
-                                                  myRow != null &&
-                                                  myRow.user.id == currentUserId
-                                              ? 'Your Rank'
-                                              : 'Top Rank',
-                                          displayName: myRow?.name ?? '—',
-                                          photoUrl: myRow?.user.photoUrl,
-                                          faculty: myRow?.facultyAcronym ?? '—',
-                                          points: myRow?.points ?? 0,
-                                          threshold: myThreshold,
-                                          progress: myProgress,
-                                        ),
-                                        const SizedBox(height: 10),
-                                        const _PointsGuideCard(),
-                                      ],
+                                    const SizedBox(height: 10),
+                                    _MyRankCard(
+                                      rank: myRank,
+                                      title: currentUserId != null &&
+                                              myRow != null &&
+                                              myRow.user.id == currentUserId
+                                          ? 'Your Rank'
+                                          : 'Top Rank',
+                                      displayName: myRow?.name ?? '—',
+                                      photoUrl: myRow?.user.photoUrl,
+                                      faculty: myRow?.facultyAcronym ?? '—',
+                                      points: myRow?.points ?? 0,
+                                      threshold: myThreshold,
+                                      progress: myProgress,
                                     ),
-                                  ),
-                          ),
-                        ],
-                      ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                ),
+              ],
+            ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Sticky filter bar — faculty selector + time range tabs + search
+// ─────────────────────────────────────────────────────────────────────────────
+
+class _FilterBar extends StatelessWidget {
+  final String selectedFaculty;
+  final List<String> facultyOptions;
+  final _LeaderboardTimeRange timeRange;
+  final bool refreshingSignals;
+  final ValueChanged<String> onFacultyChanged;
+  final ValueChanged<_LeaderboardTimeRange> onTimeRangeChanged;
+  final ValueChanged<String> onSearchChanged;
+  final String monthLabel;
+  final String semesterLabel;
+  final String allTimeLabel;
+  final String searchHint;
+
+  const _FilterBar({
+    required this.selectedFaculty,
+    required this.facultyOptions,
+    required this.timeRange,
+    required this.refreshingSignals,
+    required this.onFacultyChanged,
+    required this.onTimeRangeChanged,
+    required this.onSearchChanged,
+    required this.monthLabel,
+    required this.semesterLabel,
+    required this.allTimeLabel,
+    required this.searchHint,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bg = isDark
+        ? const Color(0xFF061A3F).withValues(alpha: 0.97)
+        : Colors.white.withValues(alpha: 0.97);
+    final borderColor =
+        isDark ? Colors.white.withValues(alpha: 0.08) : const Color(0xFFDDE6F5);
+    final pillBg =
+        isDark ? Colors.white.withValues(alpha: 0.06) : const Color(0xFFF0F6FF);
+    final textPrimary = isDark ? Colors.white : const Color(0xFF0F172A);
+    final textSecondary = isDark ? Colors.white60 : const Color(0xFF64748B);
+
+    return Container(
+      decoration: BoxDecoration(
+        color: bg,
+        border: Border(
+          bottom: BorderSide(color: borderColor, width: 0.5),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.22 : 0.05),
+            blurRadius: 8,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // ── Faculty selector ────────────────────────────────────────
+          PopupMenuButton<String>(
+            offset: const Offset(0, 44),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+            color: isDark ? const Color(0xFF0D1A43) : Colors.white,
+            tooltip: 'Select faculty',
+            onSelected: onFacultyChanged,
+            itemBuilder: (ctx) => facultyOptions
+                .map(
+                  (f) => PopupMenuItem<String>(
+                    value: f,
+                    child: Text(
+                      f,
+                      style: GoogleFonts.plusJakartaSans(
+                        color: textPrimary,
+                        fontWeight: FontWeight.w600,
+                        fontSize: 13,
+                      ),
+                    ),
+                  ),
+                )
+                .toList(growable: false),
+            child: Container(
+              height: 38,
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              decoration: BoxDecoration(
+                color: pillBg,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: borderColor),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.domain_rounded,
+                      size: 15, color: AppColors.primary),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      selectedFaculty,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: GoogleFonts.plusJakartaSans(
+                        color: textPrimary,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Icon(Icons.keyboard_arrow_down_rounded,
+                      size: 18, color: textSecondary),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          // ── Time range tabs ─────────────────────────────────────────
+          _TimeRangeTabs(
+            value: timeRange,
+            monthLabel: monthLabel,
+            semesterLabel: semesterLabel,
+            allTimeLabel: allTimeLabel,
+            onChanged: onTimeRangeChanged,
+          ),
+          const SizedBox(height: 8),
+          // ── Search field ────────────────────────────────────────────
+          SizedBox(
+            height: 38,
+            child: TextField(
+              onChanged: onSearchChanged,
+              textAlignVertical: TextAlignVertical.center,
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 13,
+                color: textPrimary,
+              ),
+              decoration: InputDecoration(
+                hintText: searchHint,
+                hintStyle: GoogleFonts.plusJakartaSans(
+                  fontSize: 13,
+                  color: textSecondary,
+                ),
+                prefixIcon:
+                    Icon(Icons.search_rounded, size: 18, color: textSecondary),
+                contentPadding: EdgeInsets.zero,
+                filled: true,
+                fillColor: pillBg,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: BorderSide(color: borderColor),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: BorderSide(color: borderColor),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: BorderSide(
+                    color: AppColors.primary.withValues(alpha: 0.45),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          // ── Loading indicator ───────────────────────────────────────
+          if (refreshingSignals) ...[
+            const SizedBox(height: 6),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(999),
+              child: LinearProgressIndicator(
+                minHeight: 2,
+                backgroundColor: isDark
+                    ? Colors.white.withValues(alpha: 0.08)
+                    : const Color(0xFFE2E8F0),
+                valueColor: AlwaysStoppedAnimation<Color>(
+                  AppColors.primary.withValues(alpha: 0.85),
+                ),
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }
@@ -1022,11 +1373,10 @@ class _TimeRangeTabs extends StatelessWidget {
     };
 
     return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 16),
       padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
         color: shell,
-        borderRadius: BorderRadius.circular(999),
+        borderRadius: BorderRadius.circular(10),
       ),
       child: Row(
         children: labels.entries.map((entry) {
@@ -1035,12 +1385,26 @@ class _TimeRangeTabs extends StatelessWidget {
             child: GestureDetector(
               onTap: () => onChanged(entry.key),
               child: AnimatedContainer(
-                duration: const Duration(milliseconds: 220),
+                duration: const Duration(milliseconds: 200),
                 curve: Curves.easeOut,
-                padding: const EdgeInsets.symmetric(vertical: 10),
+                padding: const EdgeInsets.symmetric(vertical: 7),
                 decoration: BoxDecoration(
-                  color: active ? AppColors.primary : Colors.transparent,
-                  borderRadius: BorderRadius.circular(999),
+                  gradient: active
+                      ? const LinearGradient(
+                          colors: [Color(0xFF3B82F6), Color(0xFF1D4ED8)],
+                        )
+                      : null,
+                  borderRadius: BorderRadius.circular(8),
+                  boxShadow: active
+                      ? [
+                          BoxShadow(
+                            color:
+                                const Color(0xFF2563EB).withValues(alpha: 0.3),
+                            blurRadius: 6,
+                            offset: const Offset(0, 2),
+                          ),
+                        ]
+                      : null,
                 ),
                 child: Text(
                   entry.value,
@@ -1064,21 +1428,107 @@ class _TimeRangeTabs extends StatelessWidget {
 // Top-3 podium
 // ─────────────────────────────────────────────────────────────────────────────
 
-class _TopPodium extends StatelessWidget {
+class _TopPodium extends StatefulWidget {
   final List<_RankedResult> top3;
   final void Function(_CardAction, UserModel)? onAction;
+  final Map<String, int> pointsDeltas;
+  final Map<String, Key> deltaAnimKeys;
 
-  const _TopPodium({required this.top3, this.onAction});
+  const _TopPodium({
+    required this.top3,
+    this.onAction,
+    this.pointsDeltas = const {},
+    this.deltaAnimKeys = const {},
+  });
+
+  @override
+  State<_TopPodium> createState() => _TopPodiumState();
+}
+
+class _TopPodiumState extends State<_TopPodium> with TickerProviderStateMixin {
+  late final AnimationController _entryCtrl;
+  late final AnimationController _glowCtrl;
+
+  late final Animation<double> _bar1Anim;
+  late final Animation<double> _bar2Anim;
+  late final Animation<double> _bar3Anim;
+  late final Animation<double> _avatar1Anim;
+  late final Animation<double> _avatar2Anim;
+  late final Animation<double> _avatar3Anim;
+  late final Animation<double> _number1Anim;
+  late final Animation<double> _number2Anim;
+  late final Animation<double> _number3Anim;
+
+  @override
+  void initState() {
+    super.initState();
+    _entryCtrl = AnimationController(
+      duration: const Duration(milliseconds: 1400),
+      vsync: this,
+    );
+    _glowCtrl = AnimationController(
+      duration: const Duration(milliseconds: 1800),
+      vsync: this,
+    )..repeat(reverse: true);
+
+    _bar2Anim = CurvedAnimation(
+      parent: _entryCtrl,
+      curve: const Interval(0.00, 0.55, curve: Curves.easeOutCubic),
+    );
+    _bar1Anim = CurvedAnimation(
+      parent: _entryCtrl,
+      curve: const Interval(0.10, 0.65, curve: Curves.easeOutCubic),
+    );
+    _bar3Anim = CurvedAnimation(
+      parent: _entryCtrl,
+      curve: const Interval(0.05, 0.60, curve: Curves.easeOutCubic),
+    );
+    _avatar2Anim = CurvedAnimation(
+      parent: _entryCtrl,
+      curve: const Interval(0.45, 0.85, curve: Curves.elasticOut),
+    );
+    _avatar1Anim = CurvedAnimation(
+      parent: _entryCtrl,
+      curve: const Interval(0.55, 0.95, curve: Curves.elasticOut),
+    );
+    _avatar3Anim = CurvedAnimation(
+      parent: _entryCtrl,
+      curve: const Interval(0.50, 0.90, curve: Curves.elasticOut),
+    );
+
+    // Numbers zoom in sequentially: rank 1 first, then 2, then 3
+    _number1Anim = CurvedAnimation(
+      parent: _entryCtrl,
+      curve: const Interval(0.50, 0.74, curve: Curves.elasticOut),
+    );
+    _number2Anim = CurvedAnimation(
+      parent: _entryCtrl,
+      curve: const Interval(0.63, 0.86, curve: Curves.elasticOut),
+    );
+    _number3Anim = CurvedAnimation(
+      parent: _entryCtrl,
+      curve: const Interval(0.75, 0.98, curve: Curves.elasticOut),
+    );
+
+    _entryCtrl.forward();
+  }
+
+  @override
+  void dispose() {
+    _entryCtrl.dispose();
+    _glowCtrl.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final first = top3.isNotEmpty ? top3[0] : null;
-    final second = top3.length > 1 ? top3[1] : null;
-    final third = top3.length > 2 ? top3[2] : null;
+    final first = widget.top3.isNotEmpty ? widget.top3[0] : null;
+    final second = widget.top3.length > 1 ? widget.top3[1] : null;
+    final third = widget.top3.length > 2 ? widget.top3[2] : null;
 
     return Container(
-      padding: const EdgeInsets.fromLTRB(12, 18, 12, 8),
+      padding: const EdgeInsets.fromLTRB(12, 16, 12, 8),
       decoration: BoxDecoration(
         color: isDark
             ? Colors.white.withValues(alpha: 0.06)
@@ -1090,30 +1540,94 @@ class _TopPodium extends StatelessWidget {
               : const Color(0xFFE2E8F0),
         ),
       ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.end,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Expanded(
-              child: _PodiumMember(
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const Icon(Icons.emoji_events_rounded,
+                    color: Color(0xFFFFD44D), size: 18),
+                const SizedBox(width: 6),
+                Text(
+                  'TOP PERFORMERS',
+                  style: GoogleFonts.spaceGrotesk(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 1.5,
+                    color: isDark ? Colors.white54 : const Color(0xFF64748B),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                const Icon(Icons.emoji_events_rounded,
+                    color: Color(0xFFFFD44D), size: 18),
+              ],
+            ),
+          ),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Expanded(
+                child: _PodiumMember(
                   entry: second,
-              rank: second?.rank ?? 0,
+                  rank: second?.rank ?? 0,
                   height: 48,
                   topOffset: 18,
-                  onAction: onAction)),
-          Expanded(
-              child: _PodiumMember(
+                  barAnim: _bar2Anim,
+                  avatarAnim: _avatar2Anim,
+                  numberAnim: _number2Anim,
+                  glowCtrl: _glowCtrl,
+                  onAction: widget.onAction,
+                  delta: second != null
+                      ? (widget.pointsDeltas[second.user.id] ?? 0)
+                      : 0,
+                  deltaKey: second != null
+                      ? widget.deltaAnimKeys[second.user.id]
+                      : null,
+                ),
+              ),
+              Expanded(
+                child: _PodiumMember(
                   entry: first,
-              rank: first?.rank ?? 0,
+                  rank: first?.rank ?? 0,
                   height: 74,
-              crowned: first?.rank == 1,
-                  onAction: onAction)),
-          Expanded(
-              child: _PodiumMember(
+                  crowned: first?.rank == 1,
+                  barAnim: _bar1Anim,
+                  avatarAnim: _avatar1Anim,
+                  numberAnim: _number1Anim,
+                  glowCtrl: _glowCtrl,
+                  onAction: widget.onAction,
+                  delta: first != null
+                      ? (widget.pointsDeltas[first.user.id] ?? 0)
+                      : 0,
+                  deltaKey: first != null
+                      ? widget.deltaAnimKeys[first.user.id]
+                      : null,
+                ),
+              ),
+              Expanded(
+                child: _PodiumMember(
                   entry: third,
-              rank: third?.rank ?? 0,
+                  rank: third?.rank ?? 0,
                   height: 44,
                   topOffset: 18,
-                  onAction: onAction)),
+                  barAnim: _bar3Anim,
+                  avatarAnim: _avatar3Anim,
+                  numberAnim: _number3Anim,
+                  glowCtrl: _glowCtrl,
+                  onAction: widget.onAction,
+                  delta: third != null
+                      ? (widget.pointsDeltas[third.user.id] ?? 0)
+                      : 0,
+                  deltaKey: third != null
+                      ? widget.deltaAnimKeys[third.user.id]
+                      : null,
+                ),
+              ),
+            ],
+          ),
         ],
       ),
     );
@@ -1126,16 +1640,52 @@ class _PodiumMember extends StatelessWidget {
   final double height;
   final bool crowned;
   final double topOffset;
+  final Animation<double> barAnim;
+  final Animation<double> avatarAnim;
+  final Animation<double> numberAnim;
+  final AnimationController glowCtrl;
   final void Function(_CardAction, UserModel)? onAction;
+  final int delta;
+  final Key? deltaKey;
 
   const _PodiumMember({
     required this.entry,
     required this.rank,
     required this.height,
+    required this.barAnim,
+    required this.avatarAnim,
+    required this.numberAnim,
+    required this.glowCtrl,
     this.crowned = false,
     this.topOffset = 0,
     this.onAction,
+    this.delta = 0,
+    this.deltaKey,
   });
+
+  static const _kOrbitR = 44.0;
+  static const _kCenter = 53.0;
+
+  List<Widget> _sparkles(double progress) {
+    const count = 6;
+    return List.generate(count, (i) {
+      final angle = (i / count) * 2 * math.pi + progress * 2 * math.pi;
+      final opacity =
+          (0.45 + math.sin(progress * math.pi * 2 + i) * 0.35).clamp(0.0, 1.0);
+      return Positioned(
+        left: _kCenter + math.cos(angle) * _kOrbitR - 6,
+        top: _kCenter + math.sin(angle) * _kOrbitR - 6,
+        child: Opacity(
+          opacity: opacity,
+          child: Icon(
+            i.isEven ? Icons.star_rounded : Icons.auto_awesome_rounded,
+            size: 9.0 + (i % 3) * 2.0,
+            color: const Color(0xFFFFD44D),
+          ),
+        ),
+      );
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1144,131 +1694,262 @@ class _PodiumMember extends StatelessWidget {
     final textPrimary = isDark ? Colors.white : const Color(0xFF0F172A);
     final textSecondary = isDark ? Colors.white70 : const Color(0xFF64748B);
 
-    final podiumColor = switch (rank) {
-      1 => const Color(0xFFC08B22),
-      2 => const Color(0xFF6A748B),
-      _ => const Color(0xFF8C5A2A),
+    final podiumGrad = switch (rank) {
+      1 => const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xFFFFD700), Color(0xFFC08B22)],
+        ),
+      2 => const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xFFCDD3DA), Color(0xFF6A748B)],
+        ),
+      _ => const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xFFBF8754), Color(0xFF8C5A2A)],
+        ),
     };
 
-    return Column(
-      mainAxisSize: MainAxisSize.min,
+    final hasDelta = delta != 0;
+    final isGain = delta > 0;
+
+    return Stack(
+      clipBehavior: Clip.none,
+      alignment: Alignment.topCenter,
       children: [
-        SizedBox(height: topOffset),
-        if (crowned)
-          const Padding(
-            padding: EdgeInsets.only(bottom: 2),
-            child: Icon(Icons.workspace_premium_rounded,
-                color: Color(0xFFFFD44D), size: 24),
-          ),
-        CircleAvatar(
-          radius: crowned ? 30 : 24,
-          backgroundColor: Colors.white,
-          child: CircleAvatar(
-            radius: crowned ? 27 : 21,
-            backgroundImage: entry!.user.photoUrl != null &&
-                    entry!.user.photoUrl!.trim().isNotEmpty
-                ? NetworkImage(entry!.user.photoUrl!.trim())
-                : null,
-            backgroundColor: _avatarColor(entry!.user),
-            child: (entry!.user.photoUrl != null &&
-                    entry!.user.photoUrl!.trim().isNotEmpty)
-                ? null
-                : Text(
-                    entry!.name.characters.first,
-                    style: GoogleFonts.plusJakartaSans(
-                      fontWeight: FontWeight.w800,
-                      color: Colors.white,
+        AnimatedBuilder(
+          animation:
+              Listenable.merge([barAnim, avatarAnim, numberAnim, glowCtrl]),
+          builder: (context, _) {
+            final avatarScale = avatarAnim.value.clamp(0.0, 1.25);
+            final barProgress = barAnim.value;
+            final glow = glowCtrl.value;
+
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SizedBox(height: topOffset),
+                if (crowned)
+                  Transform.scale(
+                    scale: 1.0 + glow * 0.18,
+                    child: const Padding(
+                      padding: EdgeInsets.only(bottom: 2),
+                      child: Icon(Icons.workspace_premium_rounded,
+                          color: Color(0xFFFFD44D), size: 26),
                     ),
                   ),
-          ),
-        ),
-        const SizedBox(height: 4),
-        Text(
-          entry!.name,
-          textAlign: TextAlign.center,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: GoogleFonts.plusJakartaSans(
-            color: textPrimary,
-            fontSize: 13,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-        Text(
-          entry!.facultyAcronym,
-          textAlign: TextAlign.center,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: GoogleFonts.plusJakartaSans(
-            color: textSecondary,
-            fontSize: 10,
-            fontWeight: FontWeight.w500,
-          ),
-        ),
-        const SizedBox(height: 2),
-        Text(
-          '${entry!.points} pts',
-          style: GoogleFonts.plusJakartaSans(
-            color: const Color(0xFF4A85FF),
-            fontSize: 13,
-            fontWeight: FontWeight.w800,
-          ),
-        ),
-        if (onAction != null)
-          PopupMenuButton<_CardAction>(
-            color: isDark ? const Color(0xFF0D1A43) : Colors.white,
-            tooltip: 'More',
-            padding: EdgeInsets.zero,
-            iconSize: 18,
-            onSelected: (action) => onAction!(action, entry!.user),
-            icon:
-                Icon(Icons.more_horiz_rounded, color: textSecondary, size: 18),
-            itemBuilder: (_) => [
-              PopupMenuItem(
-                value: _CardAction.viewPortfolio,
-                child: Text('View Portfolio',
-                    style: GoogleFonts.plusJakartaSans(
-                        color: textPrimary, fontWeight: FontWeight.w600)),
-              ),
-              PopupMenuItem(
-                value: _CardAction.viewProfile,
-                child: Text('View Profile',
-                    style: GoogleFonts.plusJakartaSans(
-                        color: textPrimary, fontWeight: FontWeight.w600)),
-              ),
-              PopupMenuItem(
-                value: _CardAction.message,
-                child: Row(
-                  children: [
-                    const Icon(Icons.chat_bubble_outline_rounded,
-                        size: 16, color: Color(0xFF4A85FF)),
-                    const SizedBox(width: 8),
-                    Text('Message',
-                        style: GoogleFonts.plusJakartaSans(
-                            color: textPrimary, fontWeight: FontWeight.w600)),
-                  ],
+                Transform.scale(
+                  scale: avatarScale,
+                  child: crowned
+                      ? SizedBox(
+                          width: _kCenter * 2,
+                          height: _kCenter * 2,
+                          child: Stack(
+                            clipBehavior: Clip.none,
+                            alignment: Alignment.center,
+                            children: [
+                              Container(
+                                width: 72,
+                                height: 72,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: const Color(0xFFFFD44D).withValues(
+                                        alpha:
+                                            (0.25 + glow * 0.4).clamp(0.0, 1.0),
+                                      ),
+                                      blurRadius: 18 + glow * 12,
+                                      spreadRadius: 4 + glow * 5,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              CircleAvatar(
+                                radius: 30,
+                                backgroundColor: Colors.white,
+                                child: CircleAvatar(
+                                  radius: 27,
+                                  backgroundImage:
+                                      entry!.user.photoUrl != null &&
+                                              entry!.user.photoUrl!
+                                                  .trim()
+                                                  .isNotEmpty
+                                          ? NetworkImage(
+                                              entry!.user.photoUrl!.trim())
+                                          : null,
+                                  backgroundColor: _avatarColor(entry!.user),
+                                  child: (entry!.user.photoUrl != null &&
+                                          entry!.user.photoUrl!
+                                              .trim()
+                                              .isNotEmpty)
+                                      ? null
+                                      : Text(
+                                          entry!.name.characters.first,
+                                          style: GoogleFonts.plusJakartaSans(
+                                            fontWeight: FontWeight.w800,
+                                            color: Colors.white,
+                                          ),
+                                        ),
+                                ),
+                              ),
+                              ..._sparkles(glow),
+                            ],
+                          ),
+                        )
+                      : CircleAvatar(
+                          radius: 24,
+                          backgroundColor: Colors.white,
+                          child: CircleAvatar(
+                            radius: 21,
+                            backgroundImage: entry!.user.photoUrl != null &&
+                                    entry!.user.photoUrl!.trim().isNotEmpty
+                                ? NetworkImage(entry!.user.photoUrl!.trim())
+                                : null,
+                            backgroundColor: _avatarColor(entry!.user),
+                            child: (entry!.user.photoUrl != null &&
+                                    entry!.user.photoUrl!.trim().isNotEmpty)
+                                ? null
+                                : Text(
+                                    entry!.name.characters.first,
+                                    style: GoogleFonts.plusJakartaSans(
+                                      fontWeight: FontWeight.w800,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                          ),
+                        ),
                 ),
-              ),
-            ],
-          ),
-        const SizedBox(height: 6),
-        Container(
-          width: 56,
-          height: height,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: podiumColor,
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(8)),
-          ),
-          child: Text(
-            '$rank',
-            style: GoogleFonts.plusJakartaSans(
-              color: Colors.white,
-              fontSize: 30,
-              fontWeight: FontWeight.w800,
+                const SizedBox(height: 4),
+                Text(
+                  entry!.name,
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.plusJakartaSans(
+                    color: textPrimary,
+                    fontSize: crowned ? 14 : 13,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                Text(
+                  entry!.facultyAcronym,
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.plusJakartaSans(
+                    color: textSecondary,
+                    fontSize: 10,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '${entry!.points} pts',
+                  style: GoogleFonts.plusJakartaSans(
+                    color: const Color(0xFF4A85FF),
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                if (onAction != null)
+                  PopupMenuButton<_CardAction>(
+                    color: isDark ? const Color(0xFF0D1A43) : Colors.white,
+                    tooltip: 'More',
+                    padding: EdgeInsets.zero,
+                    iconSize: 18,
+                    onSelected: (action) => onAction!(action, entry!.user),
+                    icon: Icon(Icons.more_horiz_rounded,
+                        color: textSecondary, size: 18),
+                    itemBuilder: (_) => [
+                      PopupMenuItem(
+                        value: _CardAction.viewPortfolio,
+                        child: Text('View Portfolio',
+                            style: GoogleFonts.plusJakartaSans(
+                                color: textPrimary,
+                                fontWeight: FontWeight.w600)),
+                      ),
+                      PopupMenuItem(
+                        value: _CardAction.viewProfile,
+                        child: Text('View Profile',
+                            style: GoogleFonts.plusJakartaSans(
+                                color: textPrimary,
+                                fontWeight: FontWeight.w600)),
+                      ),
+                      PopupMenuItem(
+                        value: _CardAction.message,
+                        child: Row(
+                          children: [
+                            const Icon(Icons.chat_bubble_outline_rounded,
+                                size: 16, color: Color(0xFF4A85FF)),
+                            const SizedBox(width: 8),
+                            Text('Message',
+                                style: GoogleFonts.plusJakartaSans(
+                                    color: textPrimary,
+                                    fontWeight: FontWeight.w600)),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                const SizedBox(height: 6),
+                ClipRRect(
+                  borderRadius:
+                      const BorderRadius.vertical(top: Radius.circular(8)),
+                  child: Transform(
+                    alignment: Alignment.bottomCenter,
+                    transform: Matrix4.diagonal3Values(1, barProgress, 1),
+                    child: Container(
+                      width: 56,
+                      height: height,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        gradient: podiumGrad,
+                        borderRadius: const BorderRadius.vertical(
+                            top: Radius.circular(8)),
+                      ),
+                      child: Transform.scale(
+                        scale: (numberAnim.value.clamp(0.0, 1.35)) *
+                            (1.0 + math.sin(glow * math.pi) * 0.07),
+                        child: Transform.translate(
+                          offset: Offset(
+                            0,
+                            math.sin(glow * math.pi + (rank - 1) * 0.9) * 3.5,
+                          ),
+                          child: Text(
+                            '$rank',
+                            style: GoogleFonts.spaceGrotesk(
+                              color: Colors.white,
+                              fontSize: 32,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+        // ── Points-change overlay ─────────────────────────────────────────
+        if (hasDelta && deltaKey != null)
+          Positioned(
+            top: topOffset + (crowned ? 55 : 28),
+            child: IgnorePointer(
+              child: _FloatingPoints(key: deltaKey, delta: delta),
             ),
           ),
-        ),
+        if (isGain && deltaKey != null)
+          Positioned(
+            top: topOffset + (crowned ? 45 : 18),
+            child: IgnorePointer(
+              child: _StarBurst(key: ValueKey('sb_$deltaKey')),
+            ),
+          ),
       ],
     );
   }
@@ -1282,11 +1963,15 @@ class _RanksCard extends StatelessWidget {
   final List<_RankedResult> entries;
   final String? currentUserId;
   final void Function(_CardAction, UserModel) onAction;
+  final Map<String, int> pointsDeltas;
+  final Map<String, Key> deltaAnimKeys;
 
   const _RanksCard({
     required this.entries,
     required this.currentUserId,
     required this.onAction,
+    this.pointsDeltas = const {},
+    this.deltaAnimKeys = const {},
   });
 
   @override
@@ -1313,156 +1998,482 @@ class _RanksCard extends StatelessWidget {
           final row = entry.value;
           final isMe = currentUserId != null && row.user.id == currentUserId;
 
-          return Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            decoration: BoxDecoration(
-              border: index == entries.length - 1
-                  ? null
-                  : Border(
-                      bottom: BorderSide(
-                        color: isDark
-                            ? Colors.white.withValues(alpha: 0.08)
-                            : const Color(0xFFE2E8F0),
+          return _GamifiedRow(
+            index: index,
+            delta: pointsDeltas[row.user.id] ?? 0,
+            deltaKey: deltaAnimKeys[row.user.id],
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                border: index == entries.length - 1
+                    ? null
+                    : Border(
+                        bottom: BorderSide(
+                          color: isDark
+                              ? Colors.white.withValues(alpha: 0.08)
+                              : const Color(0xFFE2E8F0),
+                        ),
+                      ),
+              ),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 26,
+                    child: Text(
+                      '${row.rank}',
+                      style: GoogleFonts.plusJakartaSans(
+                        color: textPrimary,
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
-            ),
-            child: Row(
-              children: [
-                SizedBox(
-                  width: 26,
-                  child: Text(
-                    '${row.rank}',
-                    style: GoogleFonts.plusJakartaSans(
-                      color: textPrimary,
-                      fontWeight: FontWeight.w700,
-                    ),
                   ),
-                ),
-                CircleAvatar(
-                  radius: 16,
-                  backgroundImage: row.user.photoUrl != null &&
-                          row.user.photoUrl!.trim().isNotEmpty
-                      ? NetworkImage(row.user.photoUrl!.trim())
-                      : null,
-                  backgroundColor: _avatarColor(row.user),
-                  child: (row.user.photoUrl != null &&
-                          row.user.photoUrl!.trim().isNotEmpty)
-                      ? null
-                      : Text(
-                          row.name.characters.first,
-                          style: GoogleFonts.plusJakartaSans(
-                            color: Colors.white,
-                            fontWeight: FontWeight.w800,
-                            fontSize: 12,
-                          ),
-                        ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              row.name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: GoogleFonts.plusJakartaSans(
-                                color: textPrimary,
-                                fontWeight: FontWeight.w700,
-                                fontSize: 13,
-                              ),
+                  CircleAvatar(
+                    radius: 16,
+                    backgroundImage: row.user.photoUrl != null &&
+                            row.user.photoUrl!.trim().isNotEmpty
+                        ? NetworkImage(row.user.photoUrl!.trim())
+                        : null,
+                    backgroundColor: _avatarColor(row.user),
+                    child: (row.user.photoUrl != null &&
+                            row.user.photoUrl!.trim().isNotEmpty)
+                        ? null
+                        : Text(
+                            row.name.characters.first,
+                            style: GoogleFonts.plusJakartaSans(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w800,
+                              fontSize: 12,
                             ),
                           ),
-                          if (isMe)
-                            Container(
-                              margin: const EdgeInsets.only(left: 6),
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 6, vertical: 2),
-                              decoration: BoxDecoration(
-                                color:
-                                    AppColors.primary.withValues(alpha: 0.25),
-                                borderRadius: BorderRadius.circular(999),
-                              ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
                               child: Text(
-                                'YOU',
+                                row.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                                 style: GoogleFonts.plusJakartaSans(
-                                  fontSize: 9,
-                                  fontWeight: FontWeight.w800,
-                                  color: Colors.white,
+                                  color: textPrimary,
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 13,
                                 ),
                               ),
                             ),
-                        ],
+                            if (isMe)
+                              Container(
+                                margin: const EdgeInsets.only(left: 6),
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 6, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color:
+                                      AppColors.primary.withValues(alpha: 0.25),
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                child: Text(
+                                  'YOU',
+                                  style: GoogleFonts.plusJakartaSans(
+                                    fontSize: 9,
+                                    fontWeight: FontWeight.w800,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                        Text(
+                          row.facultyAcronym,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: GoogleFonts.plusJakartaSans(
+                            color: textSecondary,
+                            fontSize: 11,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Text(
+                    '${row.points} pts',
+                    style: GoogleFonts.plusJakartaSans(
+                      color: const Color(0xFF4A85FF),
+                      fontWeight: FontWeight.w800,
+                      fontSize: 13,
+                    ),
+                  ),
+                  PopupMenuButton<_CardAction>(
+                    color: isDark ? const Color(0xFF0D1A43) : Colors.white,
+                    tooltip: 'More',
+                    onSelected: (action) => onAction(action, row.user),
+                    icon: Icon(Icons.more_vert_rounded,
+                        color: textSecondary, size: 18),
+                    itemBuilder: (_) => [
+                      PopupMenuItem(
+                        value: _CardAction.viewPortfolio,
+                        child: Text(
+                          'View Portfolio',
+                          style: GoogleFonts.plusJakartaSans(
+                              color: textPrimary, fontWeight: FontWeight.w600),
+                        ),
                       ),
-                      Text(
-                        row.facultyAcronym,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: GoogleFonts.plusJakartaSans(
-                          color: textSecondary,
-                          fontSize: 11,
+                      PopupMenuItem(
+                        value: _CardAction.viewProfile,
+                        child: Text(
+                          'View Profile',
+                          style: GoogleFonts.plusJakartaSans(
+                              color: textPrimary, fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                      PopupMenuItem(
+                        value: _CardAction.message,
+                        child: Row(
+                          children: [
+                            const Icon(Icons.chat_bubble_outline_rounded,
+                                size: 16, color: Color(0xFF4A85FF)),
+                            const SizedBox(width: 8),
+                            Text(
+                              'Message',
+                              style: GoogleFonts.plusJakartaSans(
+                                  color: textPrimary,
+                                  fontWeight: FontWeight.w600),
+                            ),
+                          ],
                         ),
                       ),
                     ],
                   ),
-                ),
-                Text(
-                  '${row.points} pts',
-                  style: GoogleFonts.plusJakartaSans(
-                    color: const Color(0xFF4A85FF),
-                    fontWeight: FontWeight.w800,
-                    fontSize: 13,
-                  ),
-                ),
-                PopupMenuButton<_CardAction>(
-                  color: isDark ? const Color(0xFF0D1A43) : Colors.white,
-                  tooltip: 'More',
-                  onSelected: (action) => onAction(action, row.user),
-                  icon: Icon(Icons.more_vert_rounded,
-                      color: textSecondary, size: 18),
-                  itemBuilder: (_) => [
-                    PopupMenuItem(
-                      value: _CardAction.viewPortfolio,
-                      child: Text(
-                        'View Portfolio',
-                        style: GoogleFonts.plusJakartaSans(
-                            color: textPrimary, fontWeight: FontWeight.w600),
-                      ),
-                    ),
-                    PopupMenuItem(
-                      value: _CardAction.viewProfile,
-                      child: Text(
-                        'View Profile',
-                        style: GoogleFonts.plusJakartaSans(
-                            color: textPrimary, fontWeight: FontWeight.w600),
-                      ),
-                    ),
-                    PopupMenuItem(
-                      value: _CardAction.message,
-                      child: Row(
-                        children: [
-                          const Icon(Icons.chat_bubble_outline_rounded,
-                              size: 16, color: Color(0xFF4A85FF)),
-                          const SizedBox(width: 8),
-                          Text(
-                            'Message',
-                            style: GoogleFonts.plusJakartaSans(
-                                color: textPrimary,
-                                fontWeight: FontWeight.w600),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ],
+                ],
+              ),
             ),
           );
         }).toList(growable: false),
       ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Gamified row: staggered entrance + points-change overlay
+// ─────────────────────────────────────────────────────────────────────────────
+
+class _GamifiedRow extends StatefulWidget {
+  final Widget child;
+  final int index;
+  final int delta;
+  final Key? deltaKey;
+
+  const _GamifiedRow({
+    required this.child,
+    required this.index,
+    this.delta = 0,
+    this.deltaKey,
+  });
+
+  @override
+  State<_GamifiedRow> createState() => _GamifiedRowState();
+}
+
+class _GamifiedRowState extends State<_GamifiedRow> {
+  bool _show = false;
+  int _displayDelta = 0;
+  Key? _animKey;
+
+  @override
+  void initState() {
+    super.initState();
+    Future.delayed(Duration(milliseconds: 300 + widget.index * 60), () {
+      if (mounted) setState(() => _show = true);
+    });
+    if (widget.delta != 0) {
+      _displayDelta = widget.delta;
+      _animKey = widget.deltaKey ?? UniqueKey();
+    }
+  }
+
+  @override
+  void didUpdateWidget(_GamifiedRow old) {
+    super.didUpdateWidget(old);
+    if (widget.delta != 0 && widget.deltaKey != old.deltaKey) {
+      setState(() {
+        _displayDelta = widget.delta;
+        _animKey = widget.deltaKey ?? UniqueKey();
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final hasDelta = _displayDelta != 0;
+    final isGain = _displayDelta > 0;
+    final flashColor = isGain
+        ? const Color(0xFF10B981).withValues(alpha: 0.13)
+        : const Color(0xFFEF4444).withValues(alpha: 0.11);
+
+    return AnimatedOpacity(
+      duration: const Duration(milliseconds: 350),
+      opacity: _show ? 1.0 : 0.0,
+      child: AnimatedSlide(
+        duration: const Duration(milliseconds: 350),
+        curve: Curves.easeOutCubic,
+        offset: _show ? Offset.zero : const Offset(0.12, 0),
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            if (hasDelta)
+              Positioned.fill(
+                child: _FlashHighlight(key: _animKey, color: flashColor),
+              ),
+            widget.child,
+            if (hasDelta)
+              Positioned(
+                right: 54,
+                top: -13,
+                child: IgnorePointer(
+                  child: _FloatingPoints(key: _animKey, delta: _displayDelta),
+                ),
+              ),
+            if (hasDelta && isGain)
+              Positioned(
+                right: 36,
+                top: -6,
+                child: IgnorePointer(
+                  child: _StarBurst(
+                    key: _animKey != null
+                        ? ValueKey('sb_${_animKey.toString()}')
+                        : null,
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Points pop-up label: floats up and fades out
+// ─────────────────────────────────────────────────────────────────────────────
+
+class _FloatingPoints extends StatefulWidget {
+  final int delta;
+  const _FloatingPoints({super.key, required this.delta});
+
+  @override
+  State<_FloatingPoints> createState() => _FloatingPointsState();
+}
+
+class _FloatingPointsState extends State<_FloatingPoints>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  late final Animation<double> _slideUp;
+  late final Animation<double> _fade;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1600),
+    )..forward();
+    _slideUp = Tween<double>(begin: 0, end: -52).animate(
+      CurvedAnimation(parent: _ctrl, curve: Curves.easeOut),
+    );
+    _fade = Tween<double>(begin: 1.0, end: 0.0).animate(
+      CurvedAnimation(
+        parent: _ctrl,
+        curve: const Interval(0.50, 1.0, curve: Curves.easeIn),
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isGain = widget.delta > 0;
+    final color = isGain ? const Color(0xFF10B981) : const Color(0xFFEF4444);
+    final sign = isGain ? '+' : '';
+
+    return AnimatedBuilder(
+      animation: _ctrl,
+      builder: (_, __) => Opacity(
+        opacity: _fade.value.clamp(0.0, 1.0),
+        child: Transform.translate(
+          offset: Offset(0, _slideUp.value),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+            decoration: BoxDecoration(
+              color: color,
+              borderRadius: BorderRadius.circular(999),
+              boxShadow: [
+                BoxShadow(
+                  color: color.withValues(alpha: 0.38),
+                  blurRadius: 10,
+                  spreadRadius: 1,
+                ),
+              ],
+            ),
+            child: Text(
+              '$sign${widget.delta} pts',
+              style: GoogleFonts.plusJakartaSans(
+                color: Colors.white,
+                fontSize: 11,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.2,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Star burst: radial particles on gain
+// ─────────────────────────────────────────────────────────────────────────────
+
+class _StarBurst extends StatefulWidget {
+  const _StarBurst({super.key});
+
+  @override
+  State<_StarBurst> createState() => _StarBurstState();
+}
+
+class _StarBurstState extends State<_StarBurst>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 900),
+    )..forward();
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    const count = 8;
+    return AnimatedBuilder(
+      animation: _ctrl,
+      builder: (_, __) {
+        final t = _ctrl.value;
+        return SizedBox(
+          width: 80,
+          height: 80,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: List.generate(count, (i) {
+              final angle = (i / count) * 2 * math.pi;
+              final dist = Curves.easeOut.transform(t) * 38.0;
+              final opacity = (1.0 - t).clamp(0.0, 1.0);
+              final size = 8.0 + (i % 3) * 2.0;
+              return Positioned(
+                left: 40 + math.cos(angle) * dist - size / 2,
+                top: 40 + math.sin(angle) * dist - size / 2,
+                child: Opacity(
+                  opacity: opacity,
+                  child: Icon(
+                    i.isEven ? Icons.star_rounded : Icons.auto_awesome_rounded,
+                    size: size,
+                    color: i.isEven
+                        ? const Color(0xFFFFD44D)
+                        : const Color(0xFF10B981),
+                  ),
+                ),
+              );
+            }),
+          ),
+        );
+      },
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Row flash highlight: briefly tints background then fades
+// ─────────────────────────────────────────────────────────────────────────────
+
+class _FlashHighlight extends StatefulWidget {
+  final Color color;
+  const _FlashHighlight({super.key, required this.color});
+
+  @override
+  State<_FlashHighlight> createState() => _FlashHighlightState();
+}
+
+class _FlashHighlightState extends State<_FlashHighlight>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1800),
+    )..forward();
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _ctrl,
+      builder: (_, __) {
+        final t = _ctrl.value;
+        // Peak at 15%, then fade
+        final opacity =
+            t < 0.15 ? t / 0.15 : (1.0 - (t - 0.15) / 0.85).clamp(0.0, 1.0);
+        return ColoredBox(
+          color: widget.color.withValues(alpha: opacity),
+        );
+      },
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// In-memory WAV audio source for just_audio
+// ─────────────────────────────────────────────────────────────────────────────
+
+class _WavBytesSource extends StreamAudioSource {
+  final Uint8List _bytes;
+  _WavBytesSource(this._bytes);
+
+  @override
+  Future<StreamAudioResponse> request([int? start, int? end]) async {
+    final s = start ?? 0;
+    final e = end ?? _bytes.length;
+    return StreamAudioResponse(
+      sourceLength: _bytes.length,
+      contentLength: e - s,
+      offset: s,
+      contentType: 'audio/wav',
+      stream: Stream.value(_bytes.sublist(s, e)),
     );
   }
 }
@@ -1519,12 +2530,20 @@ class _MyRankCard extends StatelessWidget {
                 ),
               ),
               const Spacer(),
-              Text(
-                rank <= 0 ? '-' : '#$rank',
-                style: GoogleFonts.plusJakartaSans(
-                  color: Colors.white,
-                  fontSize: 18,
-                  fontWeight: FontWeight.w800,
+              TweenAnimationBuilder<double>(
+                duration: const Duration(milliseconds: 900),
+                curve: Curves.easeOutCubic,
+                tween: Tween(
+                  begin: rank <= 0 ? 0.0 : (rank + 15).toDouble(),
+                  end: rank <= 0 ? 0.0 : rank.toDouble(),
+                ),
+                builder: (context, val, _) => Text(
+                  rank <= 0 ? '-' : '#${val.round()}',
+                  style: GoogleFonts.plusJakartaSans(
+                    color: Colors.white,
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                  ),
                 ),
               ),
             ],
@@ -1576,382 +2595,36 @@ class _MyRankCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 8),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(999),
-            child: LinearProgressIndicator(
-              minHeight: 6,
-              value: progress,
-              backgroundColor: Colors.white24,
-              valueColor: const AlwaysStoppedAnimation<Color>(Colors.white),
-            ),
-          ),
-          const SizedBox(height: 6),
-          Align(
-            alignment: Alignment.centerRight,
-            child: Text(
-              '$points / $threshold pts threshold',
-              style: GoogleFonts.plusJakartaSans(
-                color: Colors.white70,
-                fontSize: 10,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Signals guide card
-// ─────────────────────────────────────────────────────────────────────────────
-
-class _PointsGuideCard extends StatelessWidget {
-  const _PointsGuideCard();
-
-  Widget _ruleTile(
-    BuildContext context, {
-    required bool isDark,
-    required Color textPrimary,
-    required String title,
-    required String comment,
-    required IconData icon,
-    required Color color,
-  }) {
-    return Container(
-      width: 176,
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: isDark
-            ? Colors.white.withValues(alpha: 0.04)
-            : const Color(0xFFF8FAFC),
-        borderRadius: BorderRadius.circular(10),
-      ),
-      child: Row(
-        children: [
-          CircleAvatar(
-            radius: 12,
-            backgroundColor: color.withValues(alpha: 0.2),
-            child: Icon(icon, size: 14, color: color),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+          TweenAnimationBuilder<double>(
+            duration: const Duration(milliseconds: 1200),
+            curve: Curves.easeOutCubic,
+            tween: Tween(begin: 0.0, end: progress),
+            builder: (context, value, _) => Column(
               children: [
-                Text(
-                  title,
-                  style: GoogleFonts.plusJakartaSans(
-                    color: textPrimary,
-                    fontSize: 10,
-                    fontWeight: FontWeight.w600,
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(999),
+                  child: LinearProgressIndicator(
+                    minHeight: 6,
+                    value: value,
+                    backgroundColor: Colors.white24,
+                    valueColor:
+                        const AlwaysStoppedAnimation<Color>(Colors.white),
                   ),
                 ),
-                const SizedBox(height: 3),
-                Text(
-                  comment,
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
-                  style: GoogleFonts.plusJakartaSans(
-                    color: isDark ? Colors.white60 : const Color(0xFF64748B),
-                    fontSize: 9.5,
-                    fontWeight: FontWeight.w500,
+                const SizedBox(height: 6),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: Text(
+                    '${(value * threshold).round()} / $threshold pts threshold',
+                    style: GoogleFonts.plusJakartaSans(
+                      color: Colors.white70,
+                      fontSize: 10,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
               ],
             ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _sectionHeader({
-    required String title,
-    required String comment,
-    required bool isDark,
-    required Color textPrimary,
-  }) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          title,
-          style: GoogleFonts.plusJakartaSans(
-            color: textPrimary,
-            fontSize: 12,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-        const SizedBox(height: 2),
-        Text(
-          comment,
-          style: GoogleFonts.plusJakartaSans(
-            color: isDark ? Colors.white70 : const Color(0xFF64748B),
-            fontSize: 10.5,
-            fontWeight: FontWeight.w500,
-          ),
-        ),
-      ],
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final textPrimary = isDark ? Colors.white : const Color(0xFF0F172A);
-
-    return Container(
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
-      decoration: BoxDecoration(
-        color: isDark
-            ? Colors.white.withValues(alpha: 0.06)
-            : Colors.white.withValues(alpha: 0.88),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: isDark
-              ? Colors.white.withValues(alpha: 0.08)
-              : const Color(0xFFE2E8F0),
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'Ranking Signals',
-            style: GoogleFonts.plusJakartaSans(
-              color: textPrimary,
-              fontSize: 14,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            'The leaderboard reads these signals together to estimate academic activity, project quality, and community impact.',
-            style: GoogleFonts.plusJakartaSans(
-              color: isDark ? Colors.white70 : const Color(0xFF64748B),
-              fontSize: 10.5,
-              fontWeight: FontWeight.w500,
-            ),
-          ),
-          const SizedBox(height: 10),
-          _sectionHeader(
-            title: 'Profile Signals',
-            comment: 'Signals from the student profile and learning activity.',
-            isDark: isDark,
-            textPrimary: textPrimary,
-          ),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              _ruleTile(
-                context,
-                isDark: isDark,
-                textPrimary: textPrimary,
-                title: 'Skills listed',
-                comment: 'Clear skills help the system understand expertise.',
-                icon: Icons.psychology_rounded,
-                color: const Color(0xFF2563EB),
-              ),
-              _ruleTile(
-                context,
-                isDark: isDark,
-                textPrimary: textPrimary,
-                title: 'Activity streak',
-                comment: 'Consistent activity shows continued participation.',
-                icon: Icons.local_fire_department_rounded,
-                color: const Color(0xFFEF4444),
-              ),
-              _ruleTile(
-                context,
-                isDark: isDark,
-                textPrimary: textPrimary,
-                title: 'Profile completeness',
-                comment:
-                    'Bio, faculty, program, year, and links improve trust.',
-                icon: Icons.badge_rounded,
-                color: const Color(0xFFF59E0B),
-              ),
-              _ruleTile(
-                context,
-                isDark: isDark,
-                textPrimary: textPrimary,
-                title: 'Collaboration history',
-                comment: 'Past collaborations show teamwork and reliability.',
-                icon: Icons.groups_rounded,
-                color: const Color(0xFF7C3AED),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          _sectionHeader(
-            title: 'Project Signals',
-            comment: 'Signals from projects the student has published.',
-            isDark: isDark,
-            textPrimary: textPrimary,
-          ),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              _ruleTile(
-                context,
-                isDark: isDark,
-                textPrimary: textPrimary,
-                title: 'Projects created',
-                comment: 'More academic project work gives stronger evidence.',
-                icon: Icons.folder_copy_rounded,
-                color: const Color(0xFF2563EB),
-              ),
-              _ruleTile(
-                context,
-                isDark: isDark,
-                textPrimary: textPrimary,
-                title: 'Skill evidence',
-                comment:
-                    'Project skills show what the student can build or study.',
-                icon: Icons.construction_rounded,
-                color: const Color(0xFF10B981),
-              ),
-              _ruleTile(
-                context,
-                isDark: isDark,
-                textPrimary: textPrimary,
-                title: 'Freshness',
-                comment: 'Recently updated projects show current momentum.',
-                icon: Icons.update_rounded,
-                color: const Color(0xFF22C55E),
-              ),
-              _ruleTile(
-                context,
-                isDark: isDark,
-                textPrimary: textPrimary,
-                title: 'Trust and validation',
-                comment: 'Moderation and ownership checks support credibility.',
-                icon: Icons.shield_rounded,
-                color: const Color(0xFFF59E0B),
-              ),
-              _ruleTile(
-                context,
-                isDark: isDark,
-                textPrimary: textPrimary,
-                title: 'Media evidence',
-                comment: 'Images, videos, demos, and links strengthen proof.',
-                icon: Icons.perm_media_rounded,
-                color: const Color(0xFFEF4444),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          _sectionHeader(
-            title: 'Community Signals',
-            comment: 'Signals from how others respond to the student work.',
-            isDark: isDark,
-            textPrimary: textPrimary,
-          ),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              _ruleTile(
-                context,
-                isDark: isDark,
-                textPrimary: textPrimary,
-                title: 'Followers',
-                comment: 'Followers indicate community interest and trust.',
-                icon: Icons.people_alt_rounded,
-                color: const Color(0xFF0EA5E9),
-              ),
-              _ruleTile(
-                context,
-                isDark: isDark,
-                textPrimary: textPrimary,
-                title: 'Reactions',
-                comment: 'Likes, shares, views, and saves show reach.',
-                icon: Icons.thumb_up_alt_rounded,
-                color: const Color(0xFF2563EB),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          _sectionHeader(
-            title: 'Comment Signals',
-            comment:
-                'Comments are treated as academic feedback, not just volume.',
-            isDark: isDark,
-            textPrimary: textPrimary,
-          ),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              _ruleTile(
-                context,
-                isDark: isDark,
-                textPrimary: textPrimary,
-                title: 'Comment count',
-                comment: 'More discussion suggests the project is noticed.',
-                icon: Icons.mode_comment_rounded,
-                color: const Color(0xFF0EA5E9),
-              ),
-              _ruleTile(
-                context,
-                isDark: isDark,
-                textPrimary: textPrimary,
-                title: 'Comment quality',
-                comment: 'Constructive feedback is valued above empty chatter.',
-                icon: Icons.rate_review_rounded,
-                color: const Color(0xFF10B981),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          _sectionHeader(
-            title: 'Time Context',
-            comment:
-                'The selected period decides whether recent or long-term impact is emphasized.',
-            isDark: isDark,
-            textPrimary: textPrimary,
-          ),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              _ruleTile(
-                context,
-                isDark: isDark,
-                textPrimary: textPrimary,
-                title: 'This month',
-                comment: 'Highlights students currently active.',
-                icon: Icons.bolt_rounded,
-                color: const Color(0xFF22C55E),
-              ),
-              _ruleTile(
-                context,
-                isDark: isDark,
-                textPrimary: textPrimary,
-                title: 'This semester',
-                comment: 'Balances current work with sustained progress.',
-                icon: Icons.calendar_month_rounded,
-                color: const Color(0xFF7C3AED),
-              ),
-              _ruleTile(
-                context,
-                isDark: isDark,
-                textPrimary: textPrimary,
-                title: 'All time',
-                comment: 'Rewards consistent long-term contribution.',
-                icon: Icons.history_rounded,
-                color: const Color(0xFFF59E0B),
-              ),
-            ],
           ),
         ],
       ),

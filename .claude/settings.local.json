@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(dart analyze *)",
+      "PowerShell(cd \"d:\\\\start_track\\\\must_startrack\"; dart analyze lib/features/feed/screens/home_feed_screen.dart 2>&1 | Where-Object { $_ -match \"error|warning\" })",
+      "Bash(flutter analyze *)"
+    ]
+  }
+}

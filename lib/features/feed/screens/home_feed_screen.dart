@@ -5,10 +5,10 @@
 // Tabs:
 //   • Videos   → Full-height vertical PageView, TikTok/Shorts style
 //   • Photos   → Featured card + staggered 2-col grid, Instagram/Facebook style
-//   • Showcase → Rich info cards for text-only posts
+//   • Write-ups → Rich info cards for text-only posts
 //
-// Unchanged: sticky app bar, filter chips (All/Projects/Opp), collaborator
-// strip, FeedCubit wiring, infinite scroll, pull-to-refresh, guest CTA.
+// Unchanged: sticky app bar, filter chips (All/Projects/Opp), FeedCubit wiring,
+// infinite scroll, pull-to-refresh, guest CTA.
 //
 // Video actions per post: Profile/Follow, Like, Comment, Bookmark, More
 // (Share, Report, View Details, View Author Profile).
@@ -40,16 +40,15 @@ import '../../../core/utils/video_cache_utils.dart';
 import '../../../data/local/dao/activity_log_dao.dart';
 import '../../../data/local/dao/comment_dao.dart';
 import '../../../data/local/dao/faculty_dao.dart';
-import '../../../data/local/dao/message_dao.dart';
 import '../../../data/local/dao/sync_queue_dao.dart';
 import '../../../data/local/dao/user_dao.dart';
 import '../../../data/models/post_model.dart';
 import '../../../data/models/user_model.dart';
 import '../../../data/remote/firestore_service.dart';
-import '../../../data/remote/recommender_service.dart';
 import '../../../data/remote/sync_service.dart';
 import '../../auth/bloc/auth_cubit.dart';
 import '../../notifications/bloc/notification_cubit.dart';
+import '../../shared/widgets/onboarding_overlay.dart' show overlayActiveNotifier;
 import '../../shared/widgets/settings_drawer.dart';
 import '../bloc/feed_cubit.dart';
 import '../services/feed_video_playback_coordinator.dart';
@@ -80,6 +79,13 @@ _PostKind _kindOf(PostModel post) {
 
 bool _isAdvertPost(PostModel post) => post.type == 'advert';
 
+String _displaySkillLabel(String value) {
+  return value
+      .trim()
+      .replaceAll(RegExp(r'[_-]+'), ' ')
+      .replaceAll(RegExp(r'\s+'), ' ');
+}
+
 String _postTypeLabel(PostModel post) {
   switch (post.type) {
     case 'opportunity':
@@ -92,7 +98,14 @@ String _postTypeLabel(PostModel post) {
 }
 
 Color _postTypeAccent(PostModel post) {
-  return AppColors.primary;
+  switch (post.type) {
+    case 'opportunity':
+      return const Color(0xFF7C3AED);
+    case 'advert':
+      return AppColors.mustGold;
+    default:
+      return AppColors.primary;
+  }
 }
 
 List<PostModel> _rankAdvertsForViewerFaculty(
@@ -151,46 +164,9 @@ List<PostModel> _injectAdsIntoStream({
   return injected;
 }
 
-bool _collabRailHintShown = false;
-bool _collaboratorStripCollapsed = false;
-
 bool _isGroupPost(PostModel post) {
   final groupId = post.groupId?.trim() ?? '';
   return groupId.isNotEmpty;
-}
-
-String _titleCaseName(String value) {
-  final parts = value
-      .split(RegExp(r'\s+'))
-      .where((part) => part.trim().isNotEmpty)
-      .toList(growable: false);
-  if (parts.isEmpty) return '';
-  return parts
-      .map((part) =>
-          '${part[0].toUpperCase()}${part.substring(1).toLowerCase()}')
-      .join(' ');
-}
-
-String _bestDisplayName({String? displayName, String? email, String? userId}) {
-  final cleanDisplay = displayName?.trim() ?? '';
-  if (cleanDisplay.isNotEmpty) return cleanDisplay;
-
-  final local = (email ?? '').split('@').first.trim();
-  if (local.isNotEmpty) {
-    final normalized = local.replaceAll(RegExp(r'[_\-.]+'), ' ');
-    final title = _titleCaseName(normalized);
-    if (title.isNotEmpty) return title;
-    return local;
-  }
-
-  final id = userId?.trim() ?? '';
-  if (id.isEmpty) return 'Student';
-  if (id.contains('-') || id.contains('_')) {
-    final normalized = id.replaceAll(RegExp(r'[_\-.]+'), ' ');
-    final title = _titleCaseName(normalized);
-    if (title.isNotEmpty) return title;
-  }
-  return id.length > 8 ? '${id.substring(0, 8)}…' : id;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -244,7 +220,7 @@ class _HomeFeedScreenState extends State<HomeFeedScreen>
   final bool _immersiveMode = false;
   // Tracks whether the Videos tab (index 0) is the visible tab.
   // This is passed down to _VideoFeedTab so every _VideoPage knows
-  // to pause immediately when the user switches to Photos/Showcase.
+  // to pause immediately when the user switches to Photos/Write-ups.
   bool _isVideoTabActive = true;
   final Map<String, _GuestRemotePostStats> _guestRemoteStatsByPostId =
       <String, _GuestRemotePostStats>{};
@@ -415,12 +391,7 @@ class _HomeFeedScreenState extends State<HomeFeedScreen>
                 curve: Curves.easeOutCubic,
                 child: (_controlsCollapsed || _immersiveMode || _isSearching)
                     ? const SizedBox.shrink()
-                    : Column(
-                        children: [
-                          const _CollaboratorStrip(),
-                          _ContentTabBar(tabCtrl: _tabCtrl),
-                        ],
-                      ),
+                    : _ContentTabBar(tabCtrl: _tabCtrl),
               ),
               Expanded(
                 child: BlocBuilder<FeedCubit, FeedState>(
@@ -488,13 +459,13 @@ class _HomeFeedScreenState extends State<HomeFeedScreen>
                           ? _injectAdsIntoStream(
                               content: rawVideoPosts,
                               adverts: videoAds,
-                              every: 5)
+                              every: 6)
                           : rawVideoPosts;
                       final photoPosts = shouldInjectAds
                           ? _injectAdsIntoStream(
                               content: rawPhotoPosts,
                               adverts: photoAds,
-                              every: 5)
+                              every: 6)
                           : rawPhotoPosts;
                       final showcasePosts = rawShowcasePosts;
 
@@ -587,15 +558,24 @@ class _HomeFeedScreenState extends State<HomeFeedScreen>
                               top: _immersiveMode
                                   ? MediaQuery.of(context).padding.top + 4
                                   : 4,
-                              left: 8,
-                              right: 8,
-                              child: _FilterChips(
-                                cubit: cubit,
-                                currentTabIndex: _tabCtrl.index,
-                                tabsCollapsed: _controlsCollapsed,
-                                onToggleTabs: () => setState(
-                                  () =>
-                                      _controlsCollapsed = !_controlsCollapsed,
+                              left: 0,
+                              right: 0,
+                              child: ColoredBox(
+                                color: _tabCtrl.index == 0
+                                    ? Colors.transparent
+                                    : Theme.of(context).scaffoldBackgroundColor,
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 8),
+                                  child: _FilterChips(
+                                    cubit: cubit,
+                                    currentTabIndex: _tabCtrl.index,
+                                    tabsCollapsed: _controlsCollapsed,
+                                    onToggleTabs: () => setState(
+                                      () => _controlsCollapsed =
+                                          !_controlsCollapsed,
+                                    ),
+                                  ),
                                 ),
                               ),
                             ),
@@ -649,14 +629,24 @@ class _HomeFeedScreenState extends State<HomeFeedScreen>
                             top: _immersiveMode
                                 ? MediaQuery.of(context).padding.top + 4
                                 : 4,
-                            left: 8,
-                            right: 8,
-                            child: _FilterChips(
-                              cubit: cubit,
-                              currentTabIndex: _tabCtrl.index,
-                              tabsCollapsed: _controlsCollapsed,
-                              onToggleTabs: () => setState(
-                                () => _controlsCollapsed = !_controlsCollapsed,
+                            left: 0,
+                            right: 0,
+                            child: ColoredBox(
+                              color: _tabCtrl.index == 0
+                                  ? Colors.transparent
+                                  : Theme.of(context).scaffoldBackgroundColor,
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 8),
+                                child: _FilterChips(
+                                  cubit: cubit,
+                                  currentTabIndex: _tabCtrl.index,
+                                  tabsCollapsed: _controlsCollapsed,
+                                  onToggleTabs: () => setState(
+                                    () => _controlsCollapsed =
+                                        !_controlsCollapsed,
+                                  ),
+                                ),
                               ),
                             ),
                           ),
@@ -762,7 +752,7 @@ class _ContentTabBar extends StatelessWidget {
                   children: [
                     Icon(Icons.auto_awesome_rounded, size: 14),
                     SizedBox(width: 4),
-                    Text('Showcase'),
+                    Text('Write-ups'),
                   ],
                 ),
               ),
@@ -990,9 +980,7 @@ class _VideoFeedTabState extends State<_VideoFeedTab> {
               scrollDirection: Axis.vertical,
               dragStartBehavior: DragStartBehavior.down,
               allowImplicitScrolling: true,
-              physics: const _SoftPagePhysics(
-                parent: BouncingScrollPhysics(),
-              ),
+              physics: const _SoftPagePhysics(),
               itemCount: total,
               onPageChanged: (page) {
                 if (page == _currentPage) return;
@@ -1032,10 +1020,12 @@ class _VideoFeedTabState extends State<_VideoFeedTab> {
                       page = _pageCtrl.page ?? _currentPage.toDouble();
                     }
                     final distance = (page - i).abs();
-                    final t = distance.clamp(0.0, 1.0).toDouble();
-                    final scale = 1 - (0.06 * t);
-                    final opacity = 1 - (0.22 * t);
-                    final translateY = 22 * t;
+                    final raw = distance.clamp(0.0, 1.0).toDouble();
+                    // Curved easing gives cinematic depth as cards recede
+                    final t = Curves.easeInCubic.transform(raw);
+                    final scale = 1.0 - (0.12 * t);
+                    final opacity = (1.0 - (0.35 * t)).clamp(0.0, 1.0);
+                    final translateY = 52.0 * t;
                     return Transform.translate(
                       offset: Offset(0, translateY),
                       child: Transform.scale(
@@ -1054,6 +1044,25 @@ class _VideoFeedTabState extends State<_VideoFeedTab> {
   }
 }
 
+// Smooth list physics — low threshold, faster fling for ListView-based tabs.
+class _SmoothListPhysics extends BouncingScrollPhysics {
+  const _SmoothListPhysics({super.parent});
+
+  @override
+  _SmoothListPhysics applyTo(ScrollPhysics? ancestor) {
+    return _SmoothListPhysics(parent: buildParent(ancestor));
+  }
+
+  @override
+  double get minFlingVelocity => 15.0;
+
+  @override
+  double get maxFlingVelocity => 6000.0;
+
+  @override
+  double get dragStartDistanceMotionThreshold => 0.3;
+}
+
 class _SoftPagePhysics extends PageScrollPhysics {
   const _SoftPagePhysics({super.parent});
 
@@ -1062,15 +1071,26 @@ class _SoftPagePhysics extends PageScrollPhysics {
     return _SoftPagePhysics(parent: buildParent(ancestor));
   }
 
-  // Use very soft thresholds so one intentional swipe reliably changes video.
+  // Ultra-soft thresholds — one gentle swipe reliably changes video.
   @override
-  double get dragStartDistanceMotionThreshold => 0.25;
+  double get dragStartDistanceMotionThreshold => 0.06;
 
   @override
-  double get minFlingDistance => 0.5;
+  double get minFlingDistance => 0.15;
 
   @override
-  double get minFlingVelocity => 25.0;
+  double get minFlingVelocity => 6.0;
+
+  @override
+  double get maxFlingVelocity => 5000.0;
+
+  // Lightweight spring: snaps immediately with no excess resistance.
+  @override
+  SpringDescription get spring => const SpringDescription(
+        mass: 0.30,
+        stiffness: 65.0,
+        damping: 13.0,
+      );
 }
 
 class _VideoPage extends StatefulWidget {
@@ -1092,7 +1112,7 @@ class _VideoPage extends StatefulWidget {
 }
 
 class _VideoPageState extends State<_VideoPage>
-    with RouteAware, WidgetsBindingObserver {
+    with RouteAware, WidgetsBindingObserver, TickerProviderStateMixin {
   static const Duration _candidateInitTimeout = Duration(seconds: 8);
   static const Duration _inactiveDisposeDelay = Duration(seconds: 12);
   static const Duration _viewRecordThreshold = Duration(seconds: 2);
@@ -1117,6 +1137,15 @@ class _VideoPageState extends State<_VideoPage>
   bool _isFullscreenMode = false;
   double _previewDx = 0;
   Duration _previewPosition = Duration.zero;
+  bool _showTapFeedback = false;
+  bool _tapFeedbackWasPlay = false;
+  Timer? _tapFeedbackTimer;
+
+  // Overlay entrance animations — trigger when this page becomes active
+  late final AnimationController _overlayCtrl;
+  late final Animation<double> _overlayFade;
+  late final Animation<Offset> _infoSlide;
+  late final Animation<Offset> _actionSlide;
 
   /// True only while this screen's route is the top-most route.
   /// Flipped to false immediately in [didPushNext] / [didPop] so playback
@@ -1143,6 +1172,32 @@ class _VideoPageState extends State<_VideoPage>
   @override
   void initState() {
     super.initState();
+    _overlayCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 480),
+    );
+    _overlayFade = CurvedAnimation(
+      parent: _overlayCtrl,
+      curve: const Interval(0.0, 0.65, curve: Curves.easeOut),
+    );
+    _infoSlide = Tween<Offset>(
+      begin: const Offset(0, 0.18),
+      end: Offset.zero,
+    ).animate(CurvedAnimation(
+      parent: _overlayCtrl,
+      curve: const Interval(0.05, 0.80, curve: Curves.easeOutCubic),
+    ));
+    _actionSlide = Tween<Offset>(
+      begin: const Offset(0.55, 0),
+      end: Offset.zero,
+    ).animate(CurvedAnimation(
+      parent: _overlayCtrl,
+      curve: const Interval(0.10, 0.85, curve: Curves.easeOutCubic),
+    ));
+    if (widget.isActive) {
+      _overlayCtrl.value = 1.0;
+    }
+
     WidgetsBinding.instance.addObserver(this);
     FeedVideoPlaybackCoordinator.registerPauseCallback(
       _pauseFromPlaybackCoordinator,
@@ -1150,6 +1205,7 @@ class _VideoPageState extends State<_VideoPage>
     FeedVideoPlaybackCoordinator.playbackAllowed.addListener(
       _onPlaybackPermissionChanged,
     );
+    overlayActiveNotifier.addListener(_onOverlayActiveChanged);
     _viewRecorded = widget.post.isViewedByMe;
     if (widget.isActive) {
       _cancelDeferredDispose();
@@ -1205,6 +1261,8 @@ class _VideoPageState extends State<_VideoPage>
         } else {
           _syncPlayback();
         }
+        // Animate overlays in whenever this page becomes the active one
+        _overlayCtrl.forward(from: 0.0);
       } else {
         _scheduleDeferredDispose();
       }
@@ -1232,6 +1290,10 @@ class _VideoPageState extends State<_VideoPage>
       return;
     }
     _syncPlayback();
+  }
+
+  void _onOverlayActiveChanged() {
+    _ctrl?.setVolume(overlayActiveNotifier.value ? 0 : (_isMuted ? 0 : 1));
   }
 
   void _syncPlayback() {
@@ -1880,11 +1942,14 @@ class _VideoPageState extends State<_VideoPage>
 
   @override
   void dispose() {
+    _overlayCtrl.dispose();
     _cancelDeferredDispose();
     _cancelViewRecordTimer();
+    _tapFeedbackTimer?.cancel();
     FeedVideoPlaybackCoordinator.playbackAllowed.removeListener(
       _onPlaybackPermissionChanged,
     );
+    overlayActiveNotifier.removeListener(_onOverlayActiveChanged);
     FeedVideoPlaybackCoordinator.unregisterPauseCallback(
       _pauseFromPlaybackCoordinator,
     );
@@ -1901,14 +1966,6 @@ class _VideoPageState extends State<_VideoPage>
     final post = widget.post;
     final currentUserId = sl<AuthCubit>().currentUser?.id ?? '';
     final isOwnPost = currentUserId == post.authorId;
-    final viewerFaculty =
-        sl<AuthCubit>().currentUser?.profile?.faculty?.trim().toLowerCase();
-    final postFaculty = post.faculty?.trim().toLowerCase();
-    final isCrossFacultyPick = viewerFaculty != null &&
-        viewerFaculty.isNotEmpty &&
-        postFaculty != null &&
-        postFaculty.isNotEmpty &&
-        postFaculty != viewerFaculty;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: () {
@@ -1918,12 +1975,20 @@ class _VideoPageState extends State<_VideoPage>
           _ctrl!.pause();
           return;
         }
+        final willPlay = !_ctrl!.value.isPlaying;
         if (_ctrl!.value.isPlaying) {
           _ctrl!.pause();
         } else {
           _ctrl!.play();
         }
-        setState(() {});
+        _tapFeedbackTimer?.cancel();
+        _tapFeedbackTimer = Timer(const Duration(milliseconds: 600), () {
+          if (mounted) setState(() => _showTapFeedback = false);
+        });
+        setState(() {
+          _tapFeedbackWasPlay = willPlay;
+          _showTapFeedback = true;
+        });
       },
       onLongPress: () {
         if (_ctrl == null) return;
@@ -1969,12 +2034,12 @@ class _VideoPageState extends State<_VideoPage>
                 gradient: LinearGradient(
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
-                  stops: [0.0, 0.35, 0.7, 1.0],
+                  stops: [0.0, 0.38, 0.68, 1.0],
                   colors: [
                     Colors.transparent,
                     Colors.transparent,
-                    Color(0x88000000),
-                    Color(0xDD000000),
+                    Color(0xAA000000),
+                    Color(0xEE000000),
                   ],
                 ),
               ),
@@ -1988,7 +2053,45 @@ class _VideoPageState extends State<_VideoPage>
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
                   stops: [0.0, 0.15],
-                  colors: [Color(0x55000000), Colors.transparent],
+                  colors: [Color(0x66000000), Colors.transparent],
+                ),
+              ),
+            ),
+          ),
+
+          // ── Play / Pause tap feedback overlay ────────────────────────────
+          IgnorePointer(
+            child: AnimatedOpacity(
+              opacity: _showTapFeedback ? 1.0 : 0.0,
+              duration: _showTapFeedback
+                  ? const Duration(milliseconds: 60)
+                  : const Duration(milliseconds: 450),
+              child: Center(
+                child: Container(
+                  width: 76,
+                  height: 76,
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.52),
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: Colors.white.withValues(alpha: 0.22),
+                      width: 1.5,
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.35),
+                        blurRadius: 24,
+                        spreadRadius: 2,
+                      ),
+                    ],
+                  ),
+                  child: Icon(
+                    _tapFeedbackWasPlay
+                        ? Icons.play_arrow_rounded
+                        : Icons.pause_rounded,
+                    color: Colors.white,
+                    size: 46,
+                  ),
                 ),
               ),
             ),
@@ -2000,128 +2103,136 @@ class _VideoPageState extends State<_VideoPage>
               left: 0,
               right: 72,
               bottom: 0,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    // Author row
-                    GestureDetector(
-                      onTap: () => context.push(
-                        RouteNames.profile
-                            .replaceFirst(':userId', post.authorId),
-                      ),
-                      child: Row(
-                        children: [
-                          CircleAvatar(
-                            radius: 18,
-                            backgroundColor: AppColors.primaryTint10,
-                            backgroundImage: post.authorPhotoUrl != null
-                                ? CachedNetworkImageProvider(
-                                    post.authorPhotoUrl!)
-                                : null,
-                            child: post.authorPhotoUrl == null
-                                ? Text(
-                                    (post.authorName ?? '?')[0].toUpperCase(),
-                                    style: const TextStyle(
-                                      color: AppColors.primary,
-                                      fontWeight: FontWeight.w700,
-                                      fontSize: 14,
-                                    ),
-                                  )
-                                : null,
-                          ),
-                          const SizedBox(width: 8),
-                          Flexible(
-                            child: Text(
-                              post.authorName ?? 'Unknown',
-                              style: GoogleFonts.spaceGrotesk(
-                                color: Colors.white,
-                                fontWeight: FontWeight.w800,
-                                fontSize: 14,
-                                letterSpacing: 0.1,
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
+              child: FadeTransition(
+                opacity: _overlayFade,
+                child: SlideTransition(
+                  position: _infoSlide,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+                    child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 10, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: _postTypeAccent(post),
-                            borderRadius:
-                                BorderRadius.circular(AppDimensions.radiusFull),
+                        // Author row
+                        GestureDetector(
+                          onTap: () => context.push(
+                            RouteNames.profile
+                                .replaceFirst(':userId', post.authorId),
                           ),
-                          child: Text(
-                            _postTypeLabel(post),
-                            style: GoogleFonts.plusJakartaSans(
-                              color: Colors.white,
-                              fontSize: 10,
-                              fontWeight: FontWeight.w700,
-                            ),
+                          child: Row(
+                            children: [
+                              CircleAvatar(
+                                radius: 18,
+                                backgroundColor: AppColors.primaryTint10,
+                                backgroundImage: post.authorPhotoUrl != null
+                                    ? CachedNetworkImageProvider(
+                                        post.authorPhotoUrl!)
+                                    : null,
+                                child: post.authorPhotoUrl == null
+                                    ? Text(
+                                        (post.authorName ?? '?')[0]
+                                            .toUpperCase(),
+                                        style: const TextStyle(
+                                          color: AppColors.primary,
+                                          fontWeight: FontWeight.w700,
+                                          fontSize: 14,
+                                        ),
+                                      )
+                                    : null,
+                              ),
+                              const SizedBox(width: 8),
+                              Flexible(
+                                child: Text(
+                                  post.authorName ?? 'Unknown',
+                                  style: GoogleFonts.spaceGrotesk(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 14,
+                                    letterSpacing: 0.1,
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                            ],
                           ),
                         ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            post.title,
-                            style: GoogleFonts.spaceGrotesk(
-                              color: Colors.white,
-                              fontWeight: FontWeight.w800,
-                              fontSize: 17,
-                              letterSpacing: -0.2,
-                              height: 1.25,
+                        const SizedBox(height: 8),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: _postTypeAccent(post),
+                                borderRadius: BorderRadius.circular(
+                                    AppDimensions.radiusFull),
+                              ),
+                              child: Text(
+                                _postTypeLabel(post),
+                                style: GoogleFonts.plusJakartaSans(
+                                  color: Colors.white,
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                post.title,
+                                style: GoogleFonts.spaceGrotesk(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 17,
+                                  letterSpacing: -0.2,
+                                  height: 1.25,
+                                ),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (post.description != null &&
+                            post.description!.isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            post.description!,
+                            style: GoogleFonts.plusJakartaSans(
+                              color: Colors.white70,
+                              fontSize: 12,
                             ),
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                           ),
+                        ],
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          children: [
+                            if (post.category != null)
+                              _TagChip(post.category!,
+                                  color: AppColors.primary),
+                            ...post.tags
+                                .take(3)
+                                .map((t) => _TagChip(t, color: Colors.white30)),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          timeago.format(post.createdAt),
+                          style: GoogleFonts.plusJakartaSans(
+                            color: Colors.white54,
+                            fontSize: 11,
+                          ),
                         ),
                       ],
                     ),
-                    if (post.description != null &&
-                        post.description!.isNotEmpty) ...[
-                      const SizedBox(height: 4),
-                      Text(
-                        post.description!,
-                        style: GoogleFonts.plusJakartaSans(
-                          color: Colors.white70,
-                          fontSize: 12,
-                        ),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ],
-                    const SizedBox(height: 6),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 4,
-                      children: [
-                        if (post.category != null)
-                          _TagChip(post.category!, color: AppColors.primary),
-                        ...post.tags
-                            .take(3)
-                            .map((t) => _TagChip(t, color: Colors.white30)),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      timeago.format(post.createdAt),
-                      style: GoogleFonts.plusJakartaSans(
-                        color: Colors.white54,
-                        fontSize: 11,
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
               ),
             ),
@@ -2140,173 +2251,179 @@ class _VideoPageState extends State<_VideoPage>
               right: 6,
               top: 96,
               bottom: 28,
-              child: SizedBox(
-                width: 62,
-                child: SingleChildScrollView(
-                  reverse: true,
-                  physics: const BouncingScrollPhysics(),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      GestureDetector(
-                        onTap: () {
-                          if (isOwnPost) {
-                            context.push(
-                              RouteNames.profile
-                                  .replaceFirst(':userId', post.authorId),
-                            );
-                            return;
-                          }
-                          if (widget.isGuest) {
-                            _promptLogin(context);
-                            return;
-                          }
-                          if (!post.isFollowingAuthor) {
-                            _showFollowSheet(context, post, () {
-                              widget.cubit.followAuthor(post.id);
-                            });
-                          } else {
-                            context.push(
-                              RouteNames.profile
-                                  .replaceFirst(':userId', post.authorId),
-                            );
-                          }
-                        },
+              child: FadeTransition(
+                opacity: _overlayFade,
+                child: SlideTransition(
+                  position: _actionSlide,
+                  child: SizedBox(
+                    width: 62,
+                    child: Align(
+                      alignment: Alignment.bottomCenter,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.bottomCenter,
                         child: Column(
+                          mainAxisAlignment: MainAxisAlignment.end,
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            CircleAvatar(
-                              radius: 18,
-                              backgroundColor: AppColors.primaryTint10,
-                              backgroundImage: post.authorPhotoUrl != null
-                                  ? CachedNetworkImageProvider(
-                                      post.authorPhotoUrl!)
-                                  : null,
-                              child: post.authorPhotoUrl == null
-                                  ? Text(
-                                      (post.authorName ?? '?')[0].toUpperCase(),
-                                      style: const TextStyle(
-                                        color: AppColors.primary,
-                                        fontWeight: FontWeight.w700,
-                                        fontSize: 12,
-                                      ),
-                                    )
-                                  : null,
-                            ),
-                            const SizedBox(height: 3),
-                            Transform.translate(
-                              offset: const Offset(-4, 0),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 8, vertical: 1.5),
-                                decoration: BoxDecoration(
-                                  color: isOwnPost
-                                      ? Colors.white24
-                                      : (post.isFollowingAuthor
-                                          ? const Color(0xFF1D4ED8)
-                                          : const Color(0xFF2563EB)),
-                                  borderRadius: BorderRadius.circular(
-                                      AppDimensions.radiusFull),
-                                ),
-                                child: Text(
-                                  isOwnPost
-                                      ? 'You'
-                                      : (post.isFollowingAuthor
-                                          ? 'Following'
-                                          : 'Follow'),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.visible,
-                                  softWrap: false,
-                                  style: GoogleFonts.plusJakartaSans(
-                                    fontSize: 9,
-                                    fontWeight: FontWeight.w700,
-                                    color: Colors.white,
+                            GestureDetector(
+                              onTap: () {
+                                if (isOwnPost) {
+                                  context.push(
+                                    RouteNames.profile
+                                        .replaceFirst(':userId', post.authorId),
+                                  );
+                                  return;
+                                }
+                                if (widget.isGuest) {
+                                  _promptLogin(context);
+                                  return;
+                                }
+                                _handleFollowToggle(
+                                  context,
+                                  post,
+                                  widget.cubit,
+                                  widget.isGuest,
+                                );
+                              },
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  CircleAvatar(
+                                    radius: 18,
+                                    backgroundColor: AppColors.primaryTint10,
+                                    backgroundImage: post.authorPhotoUrl != null
+                                        ? CachedNetworkImageProvider(
+                                            post.authorPhotoUrl!)
+                                        : null,
+                                    child: post.authorPhotoUrl == null
+                                        ? Text(
+                                            (post.authorName ?? '?')[0]
+                                                .toUpperCase(),
+                                            style: const TextStyle(
+                                              color: AppColors.primary,
+                                              fontWeight: FontWeight.w700,
+                                              fontSize: 12,
+                                            ),
+                                          )
+                                        : null,
                                   ),
-                                ),
+                                  const SizedBox(height: 3),
+                                  Transform.translate(
+                                    offset: const Offset(-4, 0),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 8, vertical: 1.5),
+                                      decoration: BoxDecoration(
+                                        color: isOwnPost
+                                            ? Colors.white24
+                                            : (post.isFollowingAuthor
+                                                ? const Color(0xFF1D4ED8)
+                                                : const Color(0xFF2563EB)),
+                                        borderRadius: BorderRadius.circular(
+                                            AppDimensions.radiusFull),
+                                      ),
+                                      child: Text(
+                                        isOwnPost
+                                            ? 'You'
+                                            : (post.isFollowingAuthor
+                                                ? 'Unfollow'
+                                                : 'Follow'),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.visible,
+                                        softWrap: false,
+                                        style: GoogleFonts.plusJakartaSans(
+                                          fontSize: 9,
+                                          fontWeight: FontWeight.w700,
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
+                            ),
+                            const SizedBox(height: 12),
+                            _VideoActionBtn(
+                              icon: post.isLikedByMe
+                                  ? Icons.favorite_rounded
+                                  : Icons.favorite_border_rounded,
+                              label: _compact(post.likeCount),
+                              color: post.isLikedByMe
+                                  ? Colors.redAccent
+                                  : Colors.white.withValues(alpha: 0.9),
+                              enabled: !isOwnPost,
+                              iconSize: 21,
+                              onTap: () {
+                                if (widget.isGuest) {
+                                  _promptLogin(context);
+                                } else if (!isOwnPost) {
+                                  widget.cubit.likePost(post.id);
+                                }
+                              },
+                            ),
+                            const SizedBox(height: 12),
+                            _VideoActionBtn(
+                              icon: Icons.chat_bubble_outline_rounded,
+                              label: _compact(post.commentCount),
+                              color: Colors.white.withValues(alpha: 0.9),
+                              enabled: true,
+                              iconSize: 21,
+                              onTap: () async {
+                                if (widget.isGuest) {
+                                  _promptLogin(context);
+                                } else {
+                                  _ctrl?.pause();
+                                  if (mounted) setState(() {});
+                                  await _showCommentSheet(
+                                      context, post, widget.cubit);
+                                  if (mounted) {
+                                    _syncPlayback();
+                                    setState(() {});
+                                  }
+                                }
+                              },
+                            ),
+                            const SizedBox(height: 12),
+                            _VideoActionBtn(
+                              icon: post.isSavedByMe || _offlineReady
+                                  ? Icons.bookmark_rounded
+                                  : Icons.bookmark_border_rounded,
+                              label: _savingOffline
+                                  ? 'Saving'
+                                  : (post.isSavedByMe || _offlineReady)
+                                      ? 'Saved'
+                                      : 'Save',
+                              color: post.isSavedByMe || _offlineReady
+                                  ? AppColors.primary
+                                  : Colors.white.withValues(alpha: 0.9),
+                              enabled: !_savingOffline,
+                              iconSize: 21,
+                              onTap: _savePostForOffline,
+                            ),
+                            const SizedBox(height: 12),
+                            _VideoActionBtn(
+                              icon: _isFullscreenMode
+                                  ? Icons.fullscreen_exit_rounded
+                                  : Icons.fullscreen_rounded,
+                              label: _isFullscreenMode ? 'Exit' : 'Full',
+                              color: Colors.white.withValues(alpha: 0.9),
+                              iconSize: 21,
+                              onTap: _toggleFullscreenMode,
+                            ),
+                            const SizedBox(height: 12),
+                            _VideoActionBtn(
+                              icon: Icons.more_vert_rounded,
+                              label: 'More',
+                              color: Colors.white.withValues(alpha: 0.9),
+                              iconSize: 21,
+                              onTap: () => _showMoreSheet(
+                                  context, post, widget.cubit, widget.isGuest),
                             ),
                           ],
                         ),
                       ),
-                      const SizedBox(height: 12),
-                      _VideoActionBtn(
-                        icon: post.isLikedByMe
-                            ? Icons.favorite_rounded
-                            : Icons.favorite_border_rounded,
-                        label: _compact(post.likeCount),
-                        color: post.isLikedByMe
-                            ? Colors.redAccent
-                            : Colors.white.withValues(alpha: 0.9),
-                        enabled: !isOwnPost,
-                        iconSize: 21,
-                        onTap: () {
-                          if (widget.isGuest) {
-                            _promptLogin(context);
-                          } else if (!isOwnPost) {
-                            widget.cubit.likePost(post.id);
-                          }
-                        },
-                      ),
-                      const SizedBox(height: 12),
-                      _VideoActionBtn(
-                        icon: Icons.chat_bubble_outline_rounded,
-                        label: _compact(post.commentCount),
-                        color: Colors.white.withValues(alpha: 0.9),
-                        enabled: true,
-                        iconSize: 21,
-                        onTap: () async {
-                          if (widget.isGuest) {
-                            _promptLogin(context);
-                          } else {
-                            _ctrl?.pause();
-                            if (mounted) setState(() {});
-                            await _showCommentSheet(
-                                context, post, widget.cubit);
-                            if (mounted) {
-                              _syncPlayback();
-                              setState(() {});
-                            }
-                          }
-                        },
-                      ),
-                      const SizedBox(height: 12),
-                        _VideoActionBtn(
-                        icon: post.isSavedByMe || _offlineReady
-                          ? Icons.bookmark_rounded
-                          : Icons.bookmark_border_rounded,
-                        label: _savingOffline
-                          ? 'Saving'
-                          : (post.isSavedByMe || _offlineReady)
-                            ? 'Saved'
-                            : 'Save',
-                        color: post.isSavedByMe || _offlineReady
-                            ? AppColors.primary
-                            : Colors.white.withValues(alpha: 0.9),
-                        enabled: !_savingOffline,
-                        iconSize: 21,
-                        onTap: _savePostForOffline,
-                      ),
-                      const SizedBox(height: 12),
-                      _VideoActionBtn(
-                        icon: _isFullscreenMode
-                            ? Icons.fullscreen_exit_rounded
-                            : Icons.fullscreen_rounded,
-                        label: _isFullscreenMode ? 'Exit' : 'Full',
-                        color: Colors.white.withValues(alpha: 0.9),
-                        iconSize: 21,
-                        onTap: _toggleFullscreenMode,
-                      ),
-                      const SizedBox(height: 12),
-                      _VideoActionBtn(
-                        icon: Icons.more_vert_rounded,
-                        label: 'More',
-                        color: Colors.white.withValues(alpha: 0.9),
-                        iconSize: 21,
-                        onTap: () => _showMoreSheet(
-                            context, post, widget.cubit, widget.isGuest),
-                      ),
-                    ],
+                    ),
                   ),
                 ),
               ),
@@ -2329,29 +2446,6 @@ class _VideoPageState extends State<_VideoPage>
                       _isFullscreenMode = false;
                     });
                   },
-                ),
-              ),
-            ),
-
-          if (!_clearDisplay && isCrossFacultyPick)
-            Positioned(
-              top: 42,
-              left: 12,
-              child: Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.52),
-                  borderRadius: BorderRadius.circular(AppDimensions.radiusFull),
-                  border: Border.all(color: Colors.white24),
-                ),
-                child: Text(
-                  'Cross Faculty',
-                  style: GoogleFonts.plusJakartaSans(
-                    color: Colors.white,
-                    fontSize: 10,
-                    fontWeight: FontWeight.w700,
-                  ),
                 ),
               ),
             ),
@@ -2415,15 +2509,8 @@ class _PhotoFeedTab extends StatelessWidget {
     final sorted = [...posts]
       ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
 
-    // Unique authors for the collaborator strip (preserve insertion order)
-    final seen = <String>{};
-    final stripAuthors = <PostModel>[];
-    for (final p in sorted) {
-      if (seen.add(p.authorId)) stripAuthors.add(p);
-    }
-
-    // Total list items: strip header + posts + footer
-    final itemCount = 1 + sorted.length + 1;
+    // Total list items: posts + footer
+    final itemCount = sorted.length + 1;
 
     return NotificationListener<UserScrollNotification>(
       onNotification: (n) {
@@ -2432,19 +2519,14 @@ class _PhotoFeedTab extends StatelessWidget {
       },
       child: ListView.builder(
         controller: scrollCtrl,
-        physics: const BouncingScrollPhysics(
+        physics: const _SmoothListPhysics(
           parent: AlwaysScrollableScrollPhysics(),
         ),
         padding: const EdgeInsets.only(top: 138, bottom: 24),
         itemCount: itemCount,
         itemBuilder: (ctx, i) {
-          // ── Collaborator strip ──────────────────────────────────────────
-          if (i == 0) {
-            return _PhotoCollabStrip(authors: stripAuthors);
-          }
-
           // ── Footer ─────────────────────────────────────────────────────
-          final postIndex = i - 1;
+          final postIndex = i;
           if (postIndex == sorted.length) {
             if (isLoadingMore) {
               return const Padding(
@@ -2464,129 +2546,6 @@ class _PhotoFeedTab extends StatelessWidget {
             isGuest: isGuest,
           );
         },
-      ),
-    );
-  }
-}
-
-// ── Collaborator strip ────────────────────────────────────────────────────────
-
-class _PhotoCollabStrip extends StatelessWidget {
-  final List<PostModel> authors;
-  const _PhotoCollabStrip({required this.authors});
-
-  @override
-  Widget build(BuildContext context) {
-    if (authors.isEmpty) return const SizedBox.shrink();
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(14, 4, 14, 8),
-          child: Row(
-            children: [
-              const Icon(Icons.people_outline_rounded,
-                  size: 14, color: AppColors.textSecondaryLight),
-              const SizedBox(width: 5),
-              Text(
-                'Potential Collaborators',
-                style: GoogleFonts.plusJakartaSans(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.textSecondaryLight,
-                  letterSpacing: 0.3,
-                ),
-              ),
-            ],
-          ),
-        ),
-        SizedBox(
-          height: 90,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            itemCount: authors.length,
-            separatorBuilder: (_, __) => const SizedBox(width: 14),
-            itemBuilder: (ctx, i) => _CollabBubble(post: authors[i]),
-          ),
-        ),
-        const SizedBox(height: 10),
-        const Divider(height: 1),
-      ],
-    );
-  }
-}
-
-class _CollabBubble extends StatelessWidget {
-  final PostModel post;
-  const _CollabBubble({required this.post});
-
-  @override
-  Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    return GestureDetector(
-      onTap: () => context.push(
-        RouteNames.authorPortfolio.replaceFirst(':userId', post.authorId),
-      ),
-      child: SizedBox(
-        width: 62,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            // Gradient ring around avatar
-            Container(
-              padding: const EdgeInsets.all(2.5),
-              decoration: const BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: LinearGradient(
-                  colors: [
-                    Color(0xFF2563EB),
-                    Color(0xFF7C3AED),
-                    Color(0xFFDB2777),
-                  ],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
-              ),
-              child: Container(
-                padding: const EdgeInsets.all(2),
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: isDark ? const Color(0xFF0F172A) : Colors.white,
-                ),
-                child: CircleAvatar(
-                  radius: 24,
-                  backgroundColor: AppColors.primaryTint10,
-                  backgroundImage: post.authorPhotoUrl != null
-                      ? CachedNetworkImageProvider(post.authorPhotoUrl!)
-                      : null,
-                  child: post.authorPhotoUrl == null
-                      ? Text(
-                          (post.authorName ?? '?')[0].toUpperCase(),
-                          style: const TextStyle(
-                            color: AppColors.primary,
-                            fontWeight: FontWeight.w700,
-                            fontSize: 16,
-                          ),
-                        )
-                      : null,
-                ),
-              ),
-            ),
-            const SizedBox(height: 5),
-            Text(
-              (post.authorName ?? 'User').split(' ').first,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.center,
-              style: GoogleFonts.plusJakartaSans(
-                fontSize: 10,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ],
-        ),
       ),
     );
   }
@@ -2681,9 +2640,9 @@ class _InstaPhotoCardState extends State<_InstaPhotoCard>
       case 'opportunity':
         return const Color(0xFF7C3AED);
       case 'advert':
-        return AppColors.mustGoldDark;
+        return AppColors.mustGold;
       default:
-        return AppColors.institutionalGreen;
+        return AppColors.primary;
     }
   }
 
@@ -2706,19 +2665,29 @@ class _InstaPhotoCardState extends State<_InstaPhotoCard>
     final badgeColor = _badgeColor(post.type);
     final badgeLabel = _badgeLabel(post.type);
 
-    // Card container — clear visual separation between posts
+    // Card container — unified with Showcase styling
     return Container(
       margin: const EdgeInsets.fromLTRB(12, 10, 12, 2),
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF111827) : Colors.white,
+        color: isDark ? const Color(0xFF1A1D26) : Colors.white,
         borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: isDark
+              ? Colors.white.withValues(alpha: 0.07)
+              : badgeColor.withValues(alpha: 0.10),
+        ),
         boxShadow: [
           BoxShadow(
             color: isDark
-                ? Colors.black.withValues(alpha: 0.35)
-                : Colors.black.withValues(alpha: 0.09),
+                ? Colors.black.withValues(alpha: 0.30)
+                : Colors.black.withValues(alpha: 0.07),
             blurRadius: 16,
             offset: const Offset(0, 4),
+          ),
+          BoxShadow(
+            color: badgeColor.withValues(alpha: isDark ? 0.10 : 0.05),
+            blurRadius: 20,
+            offset: const Offset(0, 6),
           ),
         ],
       ),
@@ -2727,9 +2696,23 @@ class _InstaPhotoCardState extends State<_InstaPhotoCard>
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            // ── Gradient top accent bar (matches Showcase) ───────────────
+            Container(
+              height: 4,
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  colors: [badgeColor, badgeColor.withValues(alpha: 0.5)],
+                  begin: Alignment.centerLeft,
+                  end: Alignment.centerRight,
+                ),
+              ),
+            ),
             // ── Author row with badge on the right ───────────────────────
-            Padding(
+            Container(
               padding: const EdgeInsets.fromLTRB(14, 14, 14, 10),
+              decoration: BoxDecoration(
+                color: badgeColor.withValues(alpha: isDark ? 0.07 : 0.04),
+              ),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
@@ -2769,9 +2752,13 @@ class _InstaPhotoCardState extends State<_InstaPhotoCard>
                         children: [
                           Text(
                             post.authorName ?? 'Unknown',
-                            style: GoogleFonts.plusJakartaSans(
+                            style: GoogleFonts.spaceGrotesk(
                               fontSize: 13,
-                              fontWeight: FontWeight.w800,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 0.1,
+                              color: isDark
+                                  ? AppColors.textPrimaryDark
+                                  : AppColors.textPrimaryLight,
                             ),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -2787,7 +2774,9 @@ class _InstaPhotoCardState extends State<_InstaPhotoCard>
                                     overflow: TextOverflow.ellipsis,
                                     style: GoogleFonts.plusJakartaSans(
                                       fontSize: 10,
-                                      color: AppColors.textSecondaryLight,
+                                      color: isDark
+                                          ? AppColors.textSecondaryDark
+                                          : AppColors.textSecondaryLight,
                                     ),
                                   ),
                                 ),
@@ -2797,14 +2786,18 @@ class _InstaPhotoCardState extends State<_InstaPhotoCard>
                                   '  ·  ',
                                   style: GoogleFonts.plusJakartaSans(
                                     fontSize: 10,
-                                    color: AppColors.textHintLight,
+                                    color: isDark
+                                        ? AppColors.textHintDark
+                                        : AppColors.textHintLight,
                                   ),
                                 ),
                               Text(
                                 timeago.format(post.createdAt),
                                 style: GoogleFonts.plusJakartaSans(
                                   fontSize: 10,
-                                  color: AppColors.textHintLight,
+                                  color: isDark
+                                      ? AppColors.textHintDark
+                                      : AppColors.textHintLight,
                                 ),
                               ),
                             ],
@@ -2814,22 +2807,23 @@ class _InstaPhotoCardState extends State<_InstaPhotoCard>
                     ),
                   ),
                   const SizedBox(width: 8),
-                  // Post-type badge (top right — where follow used to be)
+                  // Post-type badge
                   Container(
                     padding:
                         const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
                     decoration: BoxDecoration(
-                      color: badgeColor.withValues(alpha: 0.12),
+                      color: badgeColor.withValues(alpha: 0.14),
                       borderRadius: BorderRadius.circular(999),
                       border:
-                          Border.all(color: badgeColor.withValues(alpha: 0.4)),
+                          Border.all(color: badgeColor.withValues(alpha: 0.35)),
                     ),
                     child: Text(
                       badgeLabel,
-                      style: GoogleFonts.plusJakartaSans(
+                      style: GoogleFonts.spaceGrotesk(
                         fontSize: 10,
                         fontWeight: FontWeight.w700,
                         color: badgeColor,
+                        letterSpacing: 0.2,
                       ),
                     ),
                   ),
@@ -2858,7 +2852,7 @@ class _InstaPhotoCardState extends State<_InstaPhotoCard>
                             ? _PhotoWidget(url: imageUrls.first, radius: 0)
                             : PageView.builder(
                                 controller: _carouselCtrl,
-                                physics: const BouncingScrollPhysics(),
+                                physics: const _SoftPagePhysics(),
                                 itemCount: imageUrls.length,
                                 onPageChanged: (i) =>
                                     setState(() => _carouselIndex = i),
@@ -2885,6 +2879,47 @@ class _InstaPhotoCardState extends State<_InstaPhotoCard>
                             fontSize: 11,
                             fontWeight: FontWeight.w700,
                           ),
+                        ),
+                      ),
+                    ),
+                  // Trending badge
+                  if (widget.post.likeCount > 20 || widget.post.viewCount > 100)
+                    Positioned(
+                      top: 10,
+                      left: 12,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 4),
+                        decoration: BoxDecoration(
+                          gradient: const LinearGradient(
+                            colors: [Color(0xFFFF5722), Color(0xFFFF9800)],
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                          ),
+                          borderRadius: BorderRadius.circular(999),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.deepOrange.withValues(alpha: 0.45),
+                              blurRadius: 8,
+                              offset: const Offset(0, 2),
+                            ),
+                          ],
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Text('🔥',
+                                style: TextStyle(fontSize: 10, height: 1)),
+                            const SizedBox(width: 3),
+                            Text(
+                              'Trending',
+                              style: GoogleFonts.spaceGrotesk(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w700,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
@@ -2953,20 +2988,30 @@ class _InstaPhotoCardState extends State<_InstaPhotoCard>
                       text: TextSpan(
                         style: GoogleFonts.plusJakartaSans(
                           fontSize: 13,
-                          color: isDark ? Colors.white : Colors.black87,
+                          color: isDark
+                              ? AppColors.textPrimaryDark
+                              : AppColors.textPrimaryLight,
                         ),
                         children: [
                           TextSpan(
                             text: '${post.authorName ?? 'Unknown'}  ',
                             style: GoogleFonts.spaceGrotesk(
-                              fontWeight: FontWeight.w800,
+                              fontWeight: FontWeight.w700,
                               fontSize: 13,
-                              color: isDark ? Colors.white : Colors.black87,
+                              letterSpacing: 0.1,
+                              color: isDark
+                                  ? AppColors.textPrimaryDark
+                                  : AppColors.textPrimaryLight,
                             ),
                           ),
                           TextSpan(
                             text: post.title,
-                            style: const TextStyle(fontWeight: FontWeight.w500),
+                            style: GoogleFonts.plusJakartaSans(
+                              fontWeight: FontWeight.w500,
+                              color: isDark
+                                  ? AppColors.textPrimaryDark
+                                  : AppColors.textPrimaryLight,
+                            ),
                           ),
                         ],
                       ),
@@ -2981,9 +3026,11 @@ class _InstaPhotoCardState extends State<_InstaPhotoCard>
                         child: Text(
                           post.description!,
                           style: GoogleFonts.plusJakartaSans(
-                            fontSize: 12,
-                            color: AppColors.textSecondaryLight,
-                            height: 1.45,
+                            fontSize: 13,
+                            color: isDark
+                                ? AppColors.textSecondaryDark
+                                : AppColors.textSecondaryLight,
+                            height: 1.5,
                           ),
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
@@ -3237,17 +3284,12 @@ class _InstaActionBarState extends State<_InstaActionBar>
                 Expanded(
                   child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
-                    onTap: isFollowing
-                        ? null
-                        : () {
-                            if (widget.isGuest) {
-                              _promptLogin(context);
-                              return;
-                            }
-                            _showFollowSheet(context, post, () {
-                              widget.cubit.followAuthor(post.id);
-                            });
-                          },
+                    onTap: () => _handleFollowToggle(
+                      context,
+                      post,
+                      widget.cubit,
+                      widget.isGuest,
+                    ),
                     child: Padding(
                       padding: const EdgeInsets.symmetric(vertical: 9),
                       child: Column(
@@ -3282,7 +3324,7 @@ class _InstaActionBarState extends State<_InstaActionBar>
                                     ],
                             ),
                             child: Text(
-                              isFollowing ? '✓ Following' : '+ Follow',
+                              isFollowing ? 'Unfollow' : '+ Follow',
                               style: GoogleFonts.spaceGrotesk(
                                 fontSize: 10,
                                 fontWeight: FontWeight.w700,
@@ -3306,7 +3348,7 @@ class _InstaActionBarState extends State<_InstaActionBar>
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// SHOWCASE TAB — rich info cards for text-only posts
+// WRITE-UPS TAB — rich info cards for text-only posts
 // ─────────────────────────────────────────────────────────────────────────────
 
 class _ShowcaseFeedTab extends StatelessWidget {
@@ -3333,7 +3375,7 @@ class _ShowcaseFeedTab extends StatelessWidget {
     if (posts.isEmpty) {
       return const _EmptyTab(
         icon: Icons.description_outlined,
-        label: 'No showcase posts yet',
+        label: 'No write-ups yet',
         sublabel: 'Text-based projects and opportunities will appear here.',
       );
     }
@@ -3348,7 +3390,7 @@ class _ShowcaseFeedTab extends StatelessWidget {
       },
       child: ListView.builder(
         controller: scrollCtrl,
-        physics: const BouncingScrollPhysics(
+        physics: const _SmoothListPhysics(
           parent: AlwaysScrollableScrollPhysics(),
         ),
         padding: const EdgeInsets.fromLTRB(12, 138, 12, 24),
@@ -3414,6 +3456,7 @@ class _ShowcaseCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final accent = _accentFor(post.category);
+    final typeAccent = _postTypeAccent(post); // unified type-based badge color
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final cardBg = isDark ? const Color(0xFF1A1D26) : Colors.white;
     final subtleAccentBg = accent.withValues(alpha: isDark ? 0.08 : 0.04);
@@ -3477,10 +3520,10 @@ class _ShowcaseCard extends StatelessWidget {
                     padding:
                         const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
                     decoration: BoxDecoration(
-                      color: accent.withValues(alpha: 0.15),
+                      color: typeAccent.withValues(alpha: 0.14),
                       borderRadius: BorderRadius.circular(999),
                       border: Border.all(
-                        color: accent.withValues(alpha: 0.3),
+                        color: typeAccent.withValues(alpha: 0.35),
                         width: 1,
                       ),
                     ),
@@ -3488,9 +3531,9 @@ class _ShowcaseCard extends StatelessWidget {
                       _postTypeLabel(post),
                       style: GoogleFonts.spaceGrotesk(
                         fontSize: 10,
-                        fontWeight: FontWeight.w800,
-                        color: accent,
-                        letterSpacing: 0.3,
+                        fontWeight: FontWeight.w700,
+                        color: typeAccent,
+                        letterSpacing: 0.2,
                       ),
                     ),
                   ),
@@ -3521,7 +3564,9 @@ class _ShowcaseCard extends StatelessWidget {
                       post.description!,
                       style: GoogleFonts.plusJakartaSans(
                         fontSize: 13,
-                        color: AppColors.textSecondaryLight,
+                        color: isDark
+                            ? AppColors.textSecondaryDark
+                            : AppColors.textSecondaryLight,
                         height: 1.5,
                       ),
                       maxLines: 3,
@@ -3573,10 +3618,71 @@ class _ShowcaseCard extends StatelessWidget {
                     ),
                   ],
                   const SizedBox(height: 8),
-                  Text(
-                    timeago.format(post.createdAt),
-                    style: GoogleFonts.plusJakartaSans(
-                        fontSize: 11, color: AppColors.textHintLight),
+                  Row(
+                    children: [
+                      Icon(Icons.access_time_outlined,
+                          size: 11,
+                          color: isDark
+                              ? AppColors.textHintDark
+                              : AppColors.textHintLight),
+                      const SizedBox(width: 3),
+                      Text(
+                        timeago.format(post.createdAt),
+                        style: GoogleFonts.plusJakartaSans(
+                            fontSize: 11,
+                            color: isDark
+                                ? AppColors.textHintDark
+                                : AppColors.textHintLight),
+                      ),
+                      if (post.viewCount > 0) ...[
+                        const SizedBox(width: 10),
+                        Icon(Icons.visibility_outlined,
+                            size: 11,
+                            color: isDark
+                                ? AppColors.textHintDark
+                                : AppColors.textHintLight),
+                        const SizedBox(width: 3),
+                        Text(
+                          _compact(post.viewCount),
+                          style: GoogleFonts.spaceGrotesk(
+                            fontSize: 11,
+                            color: isDark
+                                ? AppColors.textHintDark
+                                : AppColors.textHintLight,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                      if (post.likeCount > 15) ...[
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            gradient: const LinearGradient(
+                              colors: [Color(0xFFFF5722), Color(0xFFFF9800)],
+                            ),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Text('🔥',
+                                  style: TextStyle(fontSize: 9, height: 1)),
+                              const SizedBox(width: 2),
+                              Text(
+                                'Hot',
+                                style: GoogleFonts.spaceGrotesk(
+                                  fontSize: 9,
+                                  fontWeight: FontWeight.w700,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
                 ],
               ),
@@ -3607,6 +3713,7 @@ class _AuthorRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return GestureDetector(
       onTap: () => context.push(
         RouteNames.profile.replaceFirst(':userId', post.authorId),
@@ -3639,8 +3746,11 @@ class _AuthorRow extends StatelessWidget {
                   post.authorName ?? 'Unknown',
                   style: GoogleFonts.spaceGrotesk(
                     fontSize: 13,
-                    fontWeight: FontWeight.w800,
+                    fontWeight: FontWeight.w700,
                     letterSpacing: 0.1,
+                    color: isDark
+                        ? AppColors.textPrimaryDark
+                        : AppColors.textPrimaryLight,
                   ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -3649,7 +3759,9 @@ class _AuthorRow extends StatelessWidget {
                   timeago.format(post.createdAt),
                   style: GoogleFonts.plusJakartaSans(
                     fontSize: 11,
-                    color: AppColors.textSecondaryLight,
+                    color: isDark
+                        ? AppColors.textSecondaryDark
+                        : AppColors.textSecondaryLight,
                   ),
                 ),
               ],
@@ -3691,19 +3803,19 @@ class _PostActionBarState extends State<_PostActionBar> {
             icon: widget.post.isFollowingAuthor
                 ? Icons.check_circle_rounded
                 : Icons.person_add_alt_1_rounded,
-            label: widget.post.isFollowingAuthor ? 'Following' : 'Follow',
+            label: widget.post.isFollowingAuthor ? 'Unfollow' : 'Follow',
             color: widget.post.isFollowingAuthor
                 ? AppColors.success
                 : (isOwnPost ? Colors.grey : AppColors.textSecondaryLight),
-            enabled: widget.isGuest ||
-                (!isOwnPost && !widget.post.isFollowingAuthor),
+            enabled: widget.isGuest || !isOwnPost,
             onTap: () {
-              if (widget.isGuest) {
-                _promptLogin(context);
-              } else if (!isOwnPost && !widget.post.isFollowingAuthor) {
-                _showFollowSheet(context, widget.post, () {
-                  widget.cubit.followAuthor(widget.post.id);
-                });
+              if (!isOwnPost) {
+                _handleFollowToggle(
+                  context,
+                  widget.post,
+                  widget.cubit,
+                  widget.isGuest,
+                );
               }
             },
           ),
@@ -3787,18 +3899,12 @@ class _SmallFollowButtonState extends State<_SmallFollowButton> {
     if (isOwnPost) return const SizedBox.shrink();
 
     return GestureDetector(
-      onTap: isFollowing
-          ? null
-          : () {
-              if (widget.isGuest) {
-                _promptLogin(context);
-                return;
-              }
-              final cubit = context.read<FeedCubit>();
-              _showFollowSheet(context, widget.post, () {
-                cubit.followAuthor(widget.post.id);
-              });
-            },
+      onTap: () => _handleFollowToggle(
+        context,
+        widget.post,
+        context.read<FeedCubit>(),
+        widget.isGuest,
+      ),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
         decoration: BoxDecoration(
@@ -3824,7 +3930,7 @@ class _SmallFollowButtonState extends State<_SmallFollowButton> {
                 ],
         ),
         child: Text(
-          isFollowing ? '✓ Following' : '+ Follow',
+          isFollowing ? 'Unfollow' : '+ Follow',
           style: GoogleFonts.spaceGrotesk(
             fontSize: 11,
             fontWeight: FontWeight.w800,
@@ -3911,7 +4017,7 @@ class _TagChip extends StatelessWidget {
         ),
       ),
       child: Text(
-        label,
+        _displaySkillLabel(label),
         style: GoogleFonts.spaceGrotesk(
           fontSize: 10,
           fontWeight: FontWeight.w700,
@@ -4039,11 +4145,15 @@ class _VideoActionBtnState extends State<_VideoActionBtn>
     super.initState();
     _pressCtrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 120),
-      reverseDuration: const Duration(milliseconds: 200),
+      duration: const Duration(milliseconds: 95),
+      reverseDuration: const Duration(milliseconds: 580),
     );
-    _pressScale = Tween<double>(begin: 1.0, end: 0.85).animate(
-      CurvedAnimation(parent: _pressCtrl, curve: Curves.easeOut),
+    _pressScale = Tween<double>(begin: 1.0, end: 0.78).animate(
+      CurvedAnimation(
+        parent: _pressCtrl,
+        curve: Curves.easeIn,
+        reverseCurve: Curves.elasticOut,
+      ),
     );
   }
 
@@ -4433,22 +4543,14 @@ class _MoreSheet extends StatelessWidget {
                             : AppColors.primary),
                     title: Text(
                         post.isFollowingAuthor
-                            ? 'Following Author'
+                            ? 'Unfollow Author'
                             : 'Follow Author',
                         style: GoogleFonts.plusJakartaSans(
                             fontWeight: FontWeight.w600)),
-                    onTap: post.isFollowingAuthor
-                        ? null
-                        : () {
-                            Navigator.pop(context);
-                            if (isGuest) {
-                              _promptLogin(parentCtx);
-                              return;
-                            }
-                            _showFollowSheet(parentCtx, post, () {
-                              cubit.followAuthor(post.id);
-                            });
-                          },
+                    onTap: () {
+                      Navigator.pop(context);
+                      _handleFollowToggle(parentCtx, post, cubit, isGuest);
+                    },
                   ),
                 ListTile(
                   leading: Icon(
@@ -4566,6 +4668,119 @@ void _showFollowSheet(
     ),
     builder: (ctx) =>
         _FollowSheet(post: post, onConfirmed: onConfirmed, parentCtx: context),
+  );
+}
+
+void _handleFollowToggle(
+  BuildContext context,
+  PostModel post,
+  FeedCubit cubit,
+  bool isGuest,
+) {
+  if (isGuest) {
+    _promptLogin(context);
+    return;
+  }
+
+  if (post.isFollowingAuthor) {
+    _showUnfollowSheet(context, post, () {
+      cubit.unfollowAuthor(post.id);
+    });
+    return;
+  }
+
+  _showFollowSheet(context, post, () {
+    cubit.followAuthor(post.id);
+  });
+}
+
+void _showUnfollowSheet(
+    BuildContext context, PostModel post, VoidCallback onConfirmed) {
+  showModalBottomSheet<void>(
+    context: context,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+    ),
+    builder: (ctx) => SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Center(
+              child: Container(
+                width: 40,
+                height: 4,
+                margin: const EdgeInsets.only(bottom: 16),
+                decoration: BoxDecoration(
+                  color: AppColors.borderLight,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+            CircleAvatar(
+              radius: 32,
+              backgroundColor: AppColors.primaryTint10,
+              backgroundImage: post.authorPhotoUrl != null
+                  ? CachedNetworkImageProvider(post.authorPhotoUrl!)
+                  : null,
+              child: post.authorPhotoUrl == null
+                  ? Text(
+                      (post.authorName ?? '?')[0].toUpperCase(),
+                      style: const TextStyle(
+                        color: AppColors.primary,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 24,
+                      ),
+                    )
+                  : null,
+            ),
+            const SizedBox(height: 12),
+            Text(
+              'Unfollow ${post.authorName ?? 'this author'}?',
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 17,
+                fontWeight: FontWeight.w800,
+              ),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Their posts will no longer appear in your Following feed.',
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 13,
+                color: AppColors.textSecondaryLight,
+              ),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 20),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: () => Navigator.pop(ctx),
+                    child: const Text('Cancel'),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: FilledButton(
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      onConfirmed();
+                    },
+                    style: FilledButton.styleFrom(
+                      backgroundColor: AppColors.danger,
+                    ),
+                    child: const Text('Unfollow'),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    ),
   );
 }
 
@@ -5935,13 +6150,8 @@ class _StaticFeedHeader extends StatelessWidget {
                     if (!isSearching)
                       Builder(
                         builder: (ctx) => IconButton(
-                          constraints: const BoxConstraints.tightFor(
-                              width: 34, height: 34),
-                          padding: EdgeInsets.zero,
-                          iconSize: 20,
                           icon: const Icon(Icons.menu_rounded),
                           onPressed: () => Scaffold.of(ctx).openEndDrawer(),
-                          tooltip: 'Settings',
                         ),
                       )
                     else
@@ -6015,6 +6225,7 @@ class _FeedSearchSheetBody extends StatefulWidget {
 class _FeedSearchSheetBodyState extends State<_FeedSearchSheetBody> {
   Timer? _debounce;
   String _query = '';
+  String _lastLoggedSearch = '';
   bool _loadingUsers = false;
   List<UserModel> _users = const <UserModel>[];
 
@@ -6042,7 +6253,21 @@ class _FeedSearchSheetBodyState extends State<_FeedSearchSheetBody> {
     _debounce?.cancel();
     _debounce = Timer(const Duration(milliseconds: 260), () {
       unawaited(_searchUsers(_query));
+      _logSearchIntent(_query);
     });
+  }
+
+  void _logSearchIntent(String query) {
+    final safe = query.trim();
+    if (safe.length < 2 || safe == _lastLoggedSearch) return;
+    final userId = sl<AuthCubit>().currentUser?.id;
+    if (userId == null || userId.isEmpty) return;
+    _lastLoggedSearch = safe;
+    unawaited(sl<ActivityLogDao>().logSearch(
+      userId: userId,
+      query: safe,
+      type: 'feed',
+    ));
   }
 
   Future<void> _searchUsers(String query) async {
@@ -6618,6 +6843,7 @@ class _FilterChips extends StatefulWidget {
 class _FilterChipsState extends State<_FilterChips> {
   List<String> _dbFaculties = const <String>[];
   bool _showFilters = false;
+  _FeedTopFilterMode _selectedTopMode = _FeedTopFilterMode.faculty;
 
   @override
   void initState() {
@@ -6662,11 +6888,17 @@ class _FilterChipsState extends State<_FilterChips> {
         final faculties =
             _dbFaculties.isNotEmpty ? _dbFaculties : fallbackFaculties;
 
-        final topMode = current.followingOnly
-            ? _FeedTopFilterMode.following
-            : (current.searchedUserId != null
-                ? _FeedTopFilterMode.search
-                : _FeedTopFilterMode.faculty);
+        final loadedTopMode = state is FeedLoaded
+            ? (current.followingOnly
+                ? _FeedTopFilterMode.following
+                : (current.searchedUserId != null
+                    ? _FeedTopFilterMode.search
+                    : _FeedTopFilterMode.faculty))
+            : null;
+        final topMode = loadedTopMode ?? _selectedTopMode;
+        if (loadedTopMode != null) {
+          _selectedTopMode = loadedTopMode;
+        }
 
         // Filter controls now sit on a solid surface; use theme-driven contrast.
         final onDark = Theme.of(context).brightness == Brightness.dark;
@@ -6682,16 +6914,16 @@ class _FilterChipsState extends State<_FilterChips> {
               child: Row(
                 children: [
                   Expanded(
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          _TopModeChip(
+                    child: Row(
+                      mainAxisSize: MainAxisSize.max,
+                      children: [
+                        Expanded(
+                          child: _TopModeChip(
                             label: 'Faculty',
                             active: topMode == _FeedTopFilterMode.faculty,
                             onTap: () {
+                              setState(() => _selectedTopMode =
+                                  _FeedTopFilterMode.faculty);
                               if (_dbFaculties.isEmpty) {
                                 unawaited(_loadFacultiesFromDatabase());
                               }
@@ -6708,26 +6940,31 @@ class _FilterChipsState extends State<_FilterChips> {
                             inactiveColor: inactiveColor,
                             shadows: textShadows,
                           ),
-                          const SizedBox(width: 16),
-                          _TopModeChip(
+                        ),
+                        Expanded(
+                          child: _TopModeChip(
                             label: 'Following',
                             active: topMode == _FeedTopFilterMode.following,
-                            onTap: () => widget.cubit.applyFilter(
-                              current.copyWith(
-                                followingOnly: true,
-                                clearFaculty: true,
-                                clearSearchedUser: true,
-                                groupsOnly: false,
-                                clearSavedOnly: true,
-                              ),
-                            ),
+                            onTap: () {
+                              setState(() => _selectedTopMode =
+                                  _FeedTopFilterMode.following);
+                              widget.cubit.applyFilter(
+                                current.copyWith(
+                                  followingOnly: true,
+                                  clearFaculty: true,
+                                  clearSearchedUser: true,
+                                  groupsOnly: false,
+                                  clearSavedOnly: true,
+                                ),
+                              );
+                            },
                             compact: true,
                             activeColor: activeColor,
                             inactiveColor: inactiveColor,
                             shadows: textShadows,
                           ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
                   ),
                   Row(
@@ -6993,9 +7230,8 @@ class _FacultyDropdown extends StatelessWidget {
     final selectedValue =
         hasSelection && options.contains(selected) ? selected : null;
 
-    final bgColor = onDark
-      ? Colors.white.withValues(alpha: 0.12)
-      : Colors.white;
+    final bgColor =
+        onDark ? Colors.white.withValues(alpha: 0.12) : Colors.white;
     final textColor = onDark ? Colors.white : Colors.black87;
     final hintColor = onDark ? Colors.white70 : Colors.black54;
     final dropBg = onDark ? const Color(0xFF1A1A2E) : Colors.white;
@@ -7071,42 +7307,36 @@ class _TopModeChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final aColor = activeColor ?? Colors.white;
     final iColor = inactiveColor ?? Colors.white70;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
 
     if (compact) {
       return InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(AppDimensions.radiusSm),
+        borderRadius: BorderRadius.circular(0),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 220),
           curve: Curves.easeOutCubic,
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          alignment: Alignment.center,
+          padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 6),
           decoration: BoxDecoration(
-            color: active
-                ? (isDark
-                    ? Colors.white.withValues(alpha: 0.16)
-                    : const Color(0xFFE2E8F0))
-                : (isDark
-                    ? Colors.white.withValues(alpha: 0.08)
-                    : const Color(0xFFF8FAFC)),
-            borderRadius: BorderRadius.circular(AppDimensions.radiusFull),
-            border: Border.all(
-              color: active
-                  ? (isDark
-                      ? Colors.white.withValues(alpha: 0.28)
-                      : const Color(0xFFCBD5E1))
-                  : (isDark
-                      ? Colors.white.withValues(alpha: 0.14)
-                      : const Color(0xFFE2E8F0)),
+            border: Border(
+              bottom: BorderSide(
+                color: active ? AppColors.primary : Colors.transparent,
+                width: 2,
+              ),
             ),
           ),
-          child: Text(
-            label,
-            style: GoogleFonts.spaceGrotesk(
-              fontSize: 14,
-              fontWeight: active ? FontWeight.w800 : FontWeight.w600,
-              color: active ? aColor : iColor,
-              shadows: shadows,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              label,
+              maxLines: 1,
+              softWrap: false,
+              style: GoogleFonts.spaceGrotesk(
+                fontSize: 13,
+                fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+                color: active ? aColor : iColor,
+                shadows: shadows,
+              ),
             ),
           ),
         ),
@@ -7324,11 +7554,10 @@ class _Chip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bgActive = onDark
-      ? const Color(0xFF1D4ED8).withValues(alpha: 0.35)
-      : const Color(0xFFDBEAFE);
-    final bgInactive = onDark
-      ? Colors.white.withValues(alpha: 0.12)
-      : const Color(0xFFF1F5F9);
+        ? const Color(0xFF1D4ED8).withValues(alpha: 0.35)
+        : const Color(0xFFDBEAFE);
+    final bgInactive =
+        onDark ? Colors.white.withValues(alpha: 0.12) : const Color(0xFFF1F5F9);
     final textActive = onDark ? Colors.white : const Color(0xFF1E3A8A);
     final textInactive = onDark ? Colors.white : const Color(0xFF334155);
 
@@ -7366,433 +7595,6 @@ class _Chip extends StatelessWidget {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Collaborator strip (unchanged from original)
-// ─────────────────────────────────────────────────────────────────────────────
-
-class _CollaboratorStrip extends StatefulWidget {
-  const _CollaboratorStrip();
-
-  @override
-  State<_CollaboratorStrip> createState() => _CollaboratorStripState();
-}
-
-class _CollaboratorStripState extends State<_CollaboratorStrip> {
-  late final Future<List<RecommendedUser>> _future = _loadRecommendations();
-  PageController? _pageCtrl;
-  int _currentIndex = 0;
-  bool _showSwipeHint = false;
-  bool _collapsed = _collaboratorStripCollapsed;
-  Timer? _hintTimer;
-
-  @override
-  void initState() {
-    super.initState();
-    _pageCtrl = PageController(viewportFraction: 0.70);
-  }
-
-  @override
-  void dispose() {
-    _hintTimer?.cancel();
-    _pageCtrl?.dispose();
-    super.dispose();
-  }
-
-  Future<List<RecommendedUser>> _loadRecommendations() async {
-    final currentUserId = sl<AuthCubit>().currentUser?.id;
-    if (currentUserId == null || currentUserId.isEmpty) return const [];
-
-    final userDao = sl<UserDao>();
-    final currentUser = await userDao.getUserById(currentUserId);
-    if (currentUser == null || currentUser.profile == null) return const [];
-
-    final allStudents = await userDao.getAllUsers(
-      role: UserRole.student.name,
-      includeSuspended: false,
-      pageSize: 120,
-    );
-    final accepted = await sl<MessageDao>().getAcceptedCollaborators(
-      userId: currentUserId,
-      limit: 100,
-    );
-    final searchTerms =
-        await sl<ActivityLogDao>().getRecentSearchTerms(currentUserId);
-
-    final excludedIds = accepted.map((item) => item.peerId).toSet();
-    return sl<RecommenderService>()
-        .rankCollaborators(
-          currentUser: currentUser,
-          candidates: allStudents,
-          excludedUserIds: excludedIds,
-          recentSearchTerms: searchTerms,
-        )
-        .take(8)
-        .toList();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final pageCtrl = _pageCtrl ??= PageController(viewportFraction: 0.70);
-
-    return FutureBuilder<List<RecommendedUser>>(
-      future: _future,
-      builder: (context, snapshot) {
-        final items = snapshot.data ?? const <RecommendedUser>[];
-        if (items.isEmpty && snapshot.connectionState == ConnectionState.done) {
-          return const SizedBox.shrink();
-        }
-
-        if (snapshot.connectionState == ConnectionState.done &&
-            items.length > 1 &&
-            !_collabRailHintShown) {
-          _collabRailHintShown = true;
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (!mounted) return;
-            setState(() => _showSwipeHint = true);
-            _hintTimer?.cancel();
-            _hintTimer = Timer(const Duration(seconds: 2), () {
-              if (mounted) setState(() => _showSwipeHint = false);
-            });
-          });
-        }
-
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 20, 16, 12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      const Icon(Icons.group_add_rounded,
-                          size: 20, color: AppColors.primary),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          'Potential Collaborators',
-                          style: GoogleFonts.plusJakartaSans(
-                              fontSize: 17, fontWeight: FontWeight.w700),
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: _collapsed
-                            ? 'Show suggestions'
-                            : 'Hide suggestions',
-                        onPressed: () => setState(() {
-                          _collapsed = !_collapsed;
-                          _collaboratorStripCollapsed = _collapsed;
-                        }),
-                        icon: Icon(
-                          _collapsed
-                              ? Icons.expand_more_rounded
-                              : Icons.expand_less_rounded,
-                          color: AppColors.textSecondaryLight,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    items.length > 1
-                        ? 'Swipe sideways to browse strong matches.'
-                        : 'A strong match based on skills and shared interests.',
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 12,
-                      color: AppColors.textSecondaryLight,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            if (_collapsed)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: AppColors.primaryTint10,
-                      borderRadius:
-                          BorderRadius.circular(AppDimensions.radiusFull),
-                    ),
-                    child: Text(
-                      '${items.length} suggestion${items.length == 1 ? '' : 's'} hidden',
-                      style: GoogleFonts.plusJakartaSans(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.primary,
-                      ),
-                    ),
-                  ),
-                ),
-              )
-            else
-              ClipRect(
-                child: AnimatedSize(
-                  duration: const Duration(milliseconds: 220),
-                  curve: Curves.easeOutCubic,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      SizedBox(
-                        height: 176,
-                        child: snapshot.connectionState != ConnectionState.done
-                            ? const Center(child: CircularProgressIndicator())
-                            : Stack(
-                                children: [
-                                  PageView.builder(
-                                    controller: pageCtrl,
-                                    padEnds: false,
-                                    physics: const BouncingScrollPhysics(),
-                                    itemCount: items.length,
-                                    onPageChanged: (i) =>
-                                        setState(() => _currentIndex = i),
-                                    itemBuilder: (_, i) {
-                                      return Padding(
-                                        padding: EdgeInsets.only(
-                                          left: i == 0 ? 16 : 6,
-                                          right: i == items.length - 1 ? 16 : 6,
-                                        ),
-                                        child: AnimatedBuilder(
-                                          animation: pageCtrl,
-                                          child:
-                                              _CollaboratorCard(item: items[i]),
-                                          builder: (context, child) {
-                                            double page =
-                                                _currentIndex.toDouble();
-                                            if (pageCtrl.hasClients &&
-                                                pageCtrl
-                                                    .position.haveDimensions) {
-                                              page = pageCtrl.page ??
-                                                  _currentIndex.toDouble();
-                                            }
-                                            final distance = (page - i)
-                                                .abs()
-                                                .clamp(0.0, 1.0);
-                                            final scale = 1 - (0.04 * distance);
-                                            final opacity =
-                                                1 - (0.14 * distance);
-                                            return Transform.scale(
-                                              scale: scale,
-                                              child: Opacity(
-                                                  opacity: opacity,
-                                                  child: child),
-                                            );
-                                          },
-                                        ),
-                                      );
-                                    },
-                                  ),
-                                  Positioned(
-                                    right: 22,
-                                    top: 8,
-                                    child: IgnorePointer(
-                                      child: AnimatedOpacity(
-                                        opacity: _showSwipeHint ? 1 : 0,
-                                        duration:
-                                            const Duration(milliseconds: 220),
-                                        child: Container(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 10,
-                                            vertical: 5,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            color: Colors.black87,
-                                            borderRadius: BorderRadius.circular(
-                                              AppDimensions.radiusFull,
-                                            ),
-                                          ),
-                                          child: Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              const Icon(
-                                                Icons.swipe_left_alt_rounded,
-                                                color: Colors.white,
-                                                size: 14,
-                                              ),
-                                              const SizedBox(width: 4),
-                                              Text(
-                                                'Swipe',
-                                                style:
-                                                    GoogleFonts.plusJakartaSans(
-                                                  color: Colors.white,
-                                                  fontSize: 10,
-                                                  fontWeight: FontWeight.w700,
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                      ),
-                      if (snapshot.connectionState == ConnectionState.done &&
-                          items.length > 1)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 8),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: List.generate(
-                              items.length,
-                              (i) => AnimatedContainer(
-                                duration: const Duration(milliseconds: 180),
-                                margin:
-                                    const EdgeInsets.symmetric(horizontal: 3),
-                                width: i == _currentIndex ? 16 : 6,
-                                height: 6,
-                                decoration: BoxDecoration(
-                                  color: i == _currentIndex
-                                      ? AppColors.primary
-                                      : AppColors.borderLight,
-                                  borderRadius: BorderRadius.circular(999),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-          ],
-        );
-      },
-    );
-  }
-}
-
-class _CollaboratorCard extends StatelessWidget {
-  final RecommendedUser item;
-  const _CollaboratorCard({required this.item});
-
-  @override
-  Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final user = item.user;
-    final name = _bestDisplayName(
-      displayName: user.displayName,
-      email: user.email,
-      userId: user.id,
-    );
-    final fitPercent = (item.score * 100).round();
-    final skill = item.matchedSkills.isNotEmpty
-        ? item.matchedSkills.first
-        : (user.profile?.skills.isNotEmpty == true
-            ? user.profile!.skills.first
-            : 'Student');
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: isDark ? AppColors.surfaceDark : Colors.white,
-        borderRadius: BorderRadius.circular(AppDimensions.radiusLg),
-        border: Border.all(
-          color: isDark ? AppColors.borderDark : AppColors.borderLight,
-          width: 0.8,
-        ),
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        mainAxisAlignment: MainAxisAlignment.start,
-        children: [
-          Align(
-            alignment: Alignment.centerRight,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-              decoration: BoxDecoration(
-                color: AppColors.primaryTint10,
-                borderRadius: BorderRadius.circular(AppDimensions.radiusFull),
-              ),
-              child: Text(
-                '$fitPercent% fit',
-                style: GoogleFonts.plusJakartaSans(
-                  fontSize: 10,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.primary,
-                ),
-              ),
-            ),
-          ),
-          CircleAvatar(
-            radius: 22,
-            backgroundColor: AppColors.primaryTint10,
-            backgroundImage: user.photoUrl != null
-                ? CachedNetworkImageProvider(user.photoUrl!)
-                : null,
-            child: user.photoUrl == null
-                ? Text(
-                    name[0].toUpperCase(),
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.primary,
-                    ),
-                  )
-                : null,
-          ),
-          const SizedBox(height: 4),
-          InkWell(
-            onTap: () => context
-                .push(RouteNames.profile.replaceFirst(':userId', user.id)),
-            child: Text(
-              name,
-              style: GoogleFonts.plusJakartaSans(
-                  fontSize: 12, fontWeight: FontWeight.w600),
-              textAlign: TextAlign.center,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-          const SizedBox(height: 2),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-            decoration: BoxDecoration(
-              color: AppColors.primaryTint10,
-              borderRadius: BorderRadius.circular(AppDimensions.radiusFull),
-            ),
-            child: Text(
-              skill,
-              style: GoogleFonts.plusJakartaSans(
-                  fontSize: 9,
-                  fontWeight: FontWeight.w600,
-                  color: AppColors.primary),
-              maxLines: 1,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            item.reasons.contains('complementary_skills')
-                ? 'Strong complement'
-                : 'Shared interests',
-            style: GoogleFonts.plusJakartaSans(
-                fontSize: 9, color: AppColors.textSecondaryLight),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-          const SizedBox(height: 6),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(AppDimensions.radiusFull),
-            child: LinearProgressIndicator(
-              value: item.score.clamp(0.0, 1.0),
-              minHeight: 6,
-              backgroundColor: AppColors.primary.withValues(alpha: 0.10),
-              color: AppColors.primary,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
 // Empty / error states
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -7806,23 +7608,53 @@ class _EmptyTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Center(
       child: Padding(
-        padding: const EdgeInsets.all(32),
+        padding: const EdgeInsets.all(36),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 56, color: AppColors.primary),
-            const SizedBox(height: 12),
-            Text(label,
-                style: GoogleFonts.plusJakartaSans(
-                    fontSize: 16, fontWeight: FontWeight.w700),
-                textAlign: TextAlign.center),
-            const SizedBox(height: 6),
-            Text(sublabel,
-                style: GoogleFonts.plusJakartaSans(
-                    fontSize: 13, color: AppColors.textSecondaryLight),
-                textAlign: TextAlign.center),
+            Container(
+              width: 88,
+              height: 88,
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  colors: [
+                    AppColors.primary.withValues(alpha: isDark ? 0.22 : 0.12),
+                    AppColors.primary.withValues(alpha: isDark ? 0.08 : 0.04),
+                  ],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: AppColors.primary.withValues(alpha: 0.18),
+                  width: 1.5,
+                ),
+              ),
+              child: Icon(icon, size: 42, color: AppColors.primary),
+            ),
+            const SizedBox(height: 20),
+            Text(
+              label,
+              style: GoogleFonts.spaceGrotesk(
+                fontSize: 17,
+                fontWeight: FontWeight.w800,
+                letterSpacing: -0.2,
+              ),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              sublabel,
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 13,
+                color: AppColors.textSecondaryLight,
+                height: 1.5,
+              ),
+              textAlign: TextAlign.center,
+            ),
           ],
         ),
       ),
@@ -7912,67 +7744,185 @@ class _ErrorView extends StatelessWidget {
 
   const _ErrorView({required this.message, required this.onRetry});
 
+  bool get _isOffline {
+    final lower = message.toLowerCase();
+    return lower.contains('internet') ||
+        lower.contains('connect') ||
+        lower.contains('network') ||
+        lower.contains('socket') ||
+        lower.contains('offline') ||
+        lower.contains('reach');
+  }
+
   @override
   Widget build(BuildContext context) {
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(24),
-      physics: const AlwaysScrollableScrollPhysics(),
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 360),
-          child: Container(
-            padding: const EdgeInsets.all(28),
-            decoration: BoxDecoration(
-              color: AppColors.danger.withValues(alpha: 0.06),
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(
-                color: AppColors.danger.withValues(alpha: 0.2),
-                width: 1,
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final isOffline = _isOffline;
+
+    final icon =
+        isOffline ? Icons.wifi_off_rounded : Icons.error_outline_rounded;
+    final title = isOffline ? 'No Connection' : 'Something went wrong';
+    final hint = isOffline
+        ? 'Check your Wi-Fi or mobile data,\nthen try again.'
+        : 'An unexpected error occurred.\nPull down to refresh.';
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        return SingleChildScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: constraints.maxHeight),
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                    horizontal: 36, vertical: 48),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    // ── Icon with concentric rings ────────────────────────
+                    Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        Container(
+                          width: 100,
+                          height: 100,
+                          decoration: BoxDecoration(
+                            color: AppColors.danger.withValues(alpha: 0.05),
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        Container(
+                          width: 74,
+                          height: 74,
+                          decoration: BoxDecoration(
+                            color: AppColors.danger.withValues(alpha: 0.09),
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        Container(
+                          width: 52,
+                          height: 52,
+                          decoration: BoxDecoration(
+                            color: AppColors.danger.withValues(alpha: 0.15),
+                            shape: BoxShape.circle,
+                          ),
+                          child: Icon(icon,
+                              size: 26, color: AppColors.danger),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 24),
+
+                    // ── Title ─────────────────────────────────────────────
+                    Text(
+                      title,
+                      style: GoogleFonts.plusJakartaSans(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 20,
+                        letterSpacing: -0.3,
+                        color: isDark
+                            ? AppColors.textPrimaryDark
+                            : AppColors.textPrimaryLight,
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 8),
+
+                    // ── Hint ──────────────────────────────────────────────
+                    Text(
+                      hint,
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 13,
+                        height: 1.55,
+                        color: isDark
+                            ? AppColors.textSecondaryDark
+                            : AppColors.textSecondaryLight,
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
+
+                    // ── Error detail pill ─────────────────────────────────
+                    if (message.trim().isNotEmpty) ...[
+                      const SizedBox(height: 18),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: isDark
+                              ? Colors.white.withValues(alpha: 0.04)
+                              : AppColors.danger.withValues(alpha: 0.05),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: AppColors.danger.withValues(alpha: 0.16),
+                          ),
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.only(top: 1),
+                              child: Icon(
+                                Icons.info_outline_rounded,
+                                size: 13,
+                                color: AppColors.danger.withValues(alpha: 0.65),
+                              ),
+                            ),
+                            const SizedBox(width: 7),
+                            Expanded(
+                              child: Text(
+                                message,
+                                style: GoogleFonts.plusJakartaSans(
+                                  fontSize: 11,
+                                  height: 1.45,
+                                  color: AppColors.danger.withValues(alpha: 0.80),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 28),
+
+                    // ── Retry button ──────────────────────────────────────
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton.icon(
+                        onPressed: onRetry,
+                        icon: const Icon(Icons.refresh_rounded, size: 17),
+                        label: const Text('Try Again'),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: AppColors.danger,
+                          foregroundColor: Colors.white,
+                          padding:
+                              const EdgeInsets.symmetric(vertical: 14),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          textStyle: GoogleFonts.plusJakartaSans(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 14,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      'or pull down to refresh',
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 11,
+                        color: isDark
+                            ? AppColors.textSecondaryDark
+                            : AppColors.textSecondaryLight,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: AppColors.danger.withValues(alpha: 0.1),
-                    shape: BoxShape.circle,
-                  ),
-                  child: const Icon(Icons.wifi_off_rounded,
-                      size: 36, color: AppColors.danger),
-                ),
-                const SizedBox(height: 16),
-                Text('Could not load feed',
-                    style: GoogleFonts.spaceGrotesk(
-                        fontWeight: FontWeight.w800, fontSize: 16)),
-                const SizedBox(height: 6),
-                Text(
-                  message,
-                  style: GoogleFonts.plusJakartaSans(
-                      fontSize: 12, color: AppColors.textSecondaryLight),
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 20),
-                FilledButton.icon(
-                  onPressed: onRetry,
-                  icon: const Icon(Icons.refresh_rounded, size: 16),
-                  label: Text('Try Again',
-                      style: GoogleFonts.spaceGrotesk(
-                          fontWeight: FontWeight.w700)),
-                  style: FilledButton.styleFrom(
-                    backgroundColor: AppColors.danger,
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 24, vertical: 12),
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12)),
-                  ),
-                ),
-              ],
-            ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }
@@ -8160,10 +8110,14 @@ class _GuestCtaBannerState extends State<_GuestCtaBanner>
                         children: [
                           const Icon(Icons.person_add_rounded, size: 16),
                           const SizedBox(width: 6),
-                          Text(
-                            'Create Account',
-                            style: GoogleFonts.plusJakartaSans(
-                                fontWeight: FontWeight.w700, fontSize: 14),
+                          Flexible(
+                            child: Text(
+                              'Create Account',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: GoogleFonts.plusJakartaSans(
+                                  fontWeight: FontWeight.w700, fontSize: 14),
+                            ),
                           ),
                         ],
                       ),

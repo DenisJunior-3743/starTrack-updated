@@ -152,107 +152,135 @@ class _SyncQueueDetailsScreenState extends State<SyncQueueDetailsScreen> {
     final createdAt = job['created_at'] as String? ?? '';
     final retries = job['retries'] as int? ?? 0;
     final error = job['error'] as String? ?? '';
+    final jobId = job['id']?.toString() ?? '';
+    final jobIdShort =
+        jobId.length > 12 ? jobId.substring(0, 12) : jobId;
 
-    return Card(
+    final accentColor = isDead ? AppColors.danger : AppColors.warning;
+
+    return Container(
       margin: const EdgeInsets.only(bottom: 8),
+      decoration: BoxDecoration(
+        color: Theme.of(context).brightness == Brightness.dark
+            ? AppColors.surfaceDark
+            : Colors.white,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: accentColor.withValues(alpha: 0.25),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.03),
+            blurRadius: 6,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
       child: ExpansionTile(
-        leading: Icon(
-          isDead
-              ? Icons.error_outline_rounded
-              : Icons.pending_actions_rounded,
-          color: isDead ? AppColors.danger : AppColors.warning,
+        shape: const Border(),
+        collapsedShape: const Border(),
+        leading: Container(
+          padding: const EdgeInsets.all(6),
+          decoration: BoxDecoration(
+            color: accentColor.withValues(alpha: 0.10),
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: Icon(
+            isDead
+                ? Icons.error_outline_rounded
+                : Icons.pending_actions_rounded,
+            size: 16,
+            color: accentColor,
+          ),
         ),
         title: Text(
           '$operation $entity',
-          style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w700),
+          style: GoogleFonts.plusJakartaSans(
+              fontWeight: FontWeight.w700, fontSize: 13),
         ),
-        subtitle: Text(
-          createdAt,
-          style: GoogleFonts.plusJakartaSans(fontSize: 10),
-        ),
+        subtitle: createdAt.isNotEmpty
+            ? Text(
+                createdAt,
+                style: GoogleFonts.plusJakartaSans(
+                    fontSize: 10,
+                    color: AppColors.textSecondaryLight),
+              )
+            : null,
         children: [
           Padding(
-            padding: const EdgeInsets.all(14),
+            padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                const Divider(height: 16),
                 Row(
                   children: [
                     Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Job ID',
-                            style: GoogleFonts.plusJakartaSans(
-                              fontSize: 10,
-                              color: AppColors.textSecondaryLight,
-                            ),
-                          ),
-                          Text(
-                            job['id']?.toString().substring(0, 12) ?? 'N/A',
-                            style: GoogleFonts.plusJakartaSans(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                      ),
+                      child: _infoCell('Job ID', jobIdShort.isEmpty ? 'N/A' : '$jobIdShort…'),
                     ),
                     Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Retries',
-                            style: GoogleFonts.plusJakartaSans(
-                              fontSize: 10,
-                              color: AppColors.textSecondaryLight,
-                            ),
-                          ),
-                          Text(
-                            '$retries',
-                            style: GoogleFonts.plusJakartaSans(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                      ),
+                      child: _infoCell('Retries', '$retries'),
+                    ),
+                    Expanded(
+                      child: _infoCell(
+                          'Status', isDead ? 'Dead' : 'Pending',
+                          valueColor: accentColor),
                     ),
                   ],
                 ),
                 if (error.isNotEmpty) ...[
                   const SizedBox(height: 10),
                   Container(
+                    width: double.infinity,
                     padding: const EdgeInsets.all(8),
                     decoration: BoxDecoration(
-                      color: AppColors.danger.withValues(alpha: 0.1),
+                      color: AppColors.danger.withValues(alpha: 0.07),
                       borderRadius: BorderRadius.circular(6),
+                      border: Border.all(
+                          color: AppColors.danger.withValues(alpha: 0.20)),
                     ),
                     child: Text(
-                      'Error: $error',
+                      error,
                       style: GoogleFonts.plusJakartaSans(
                         fontSize: 10,
                         color: AppColors.danger,
+                        height: 1.4,
                       ),
                     ),
                   ),
                 ],
                 const SizedBox(height: 12),
-                Wrap(
-                  spacing: 6,
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
                   children: [
-                    if (!isDead)
-                      FilledButton.tonal(
-                        onPressed: () =>
-                            _retryJob(job['id']?.toString() ?? ''),
-                        child: const Text('Retry'),
+                    if (!isDead) ...[
+                      OutlinedButton.icon(
+                        onPressed: () => _retryJob(jobId),
+                        icon: const Icon(Icons.refresh_rounded, size: 14),
+                        label: const Text('Retry'),
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 7),
+                          textStyle: GoogleFonts.plusJakartaSans(
+                              fontSize: 12, fontWeight: FontWeight.w600),
+                          visualDensity: VisualDensity.compact,
+                        ),
                       ),
-                    FilledButton.tonal(
-                      onPressed: () =>
-                          _deleteJob(job['id']?.toString() ?? ''),
-                      child: const Text('Delete'),
+                      const SizedBox(width: 8),
+                    ],
+                    FilledButton.icon(
+                      onPressed: () => _deleteJob(jobId),
+                      icon: const Icon(Icons.delete_outline_rounded, size: 14),
+                      label: const Text('Delete'),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: AppColors.danger,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 7),
+                        textStyle: GoogleFonts.plusJakartaSans(
+                            fontSize: 12, fontWeight: FontWeight.w600),
+                        visualDensity: VisualDensity.compact,
+                      ),
                     ),
                   ],
                 ),
@@ -261,6 +289,30 @@ class _SyncQueueDetailsScreenState extends State<SyncQueueDetailsScreen> {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _infoCell(String label, String value, {Color? valueColor}) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: GoogleFonts.plusJakartaSans(
+            fontSize: 10,
+            color: AppColors.textSecondaryLight,
+          ),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          value,
+          style: GoogleFonts.plusJakartaSans(
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
+            color: valueColor,
+          ),
+        ),
+      ],
     );
   }
 
@@ -294,58 +346,100 @@ class _SyncQueueDetailsScreenState extends State<SyncQueueDetailsScreen> {
                     children: [
                       Expanded(
                         child: Container(
-                          padding: const EdgeInsets.all(12),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 12),
                           decoration: BoxDecoration(
-                            color: AppColors.primaryTint10,
-                            borderRadius: BorderRadius.circular(8),
+                            color: AppColors.primary.withValues(alpha: 0.07),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                                color:
+                                    AppColors.primary.withValues(alpha: 0.18)),
                           ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+                          child: Row(
                             children: [
-                              Text(
-                                'Pending',
-                                style: GoogleFonts.plusJakartaSans(
-                                  fontSize: 10,
-                                  color: AppColors.textSecondaryLight,
+                              Container(
+                                padding: const EdgeInsets.all(6),
+                                decoration: BoxDecoration(
+                                  color:
+                                      AppColors.primary.withValues(alpha: 0.12),
+                                  borderRadius: BorderRadius.circular(6),
                                 ),
+                                child: const Icon(Icons.pending_actions_rounded,
+                                    size: 15, color: AppColors.primary),
                               ),
-                              Text(
-                                '$_totalPending',
-                                style: GoogleFonts.plusJakartaSans(
-                                  fontSize: 20,
-                                  fontWeight: FontWeight.w800,
-                                  color: AppColors.primary,
-                                ),
+                              const SizedBox(width: 10),
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Pending',
+                                    style: GoogleFonts.plusJakartaSans(
+                                      fontSize: 10,
+                                      color: AppColors.primary,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  Text(
+                                    '$_totalPending',
+                                    style: GoogleFonts.plusJakartaSans(
+                                      fontSize: 22,
+                                      fontWeight: FontWeight.w800,
+                                      color: AppColors.primary,
+                                      height: 1.1,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ],
                           ),
                         ),
                       ),
-                      const SizedBox(width: 8),
+                      const SizedBox(width: 10),
                       Expanded(
                         child: Container(
-                          padding: const EdgeInsets.all(12),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 12),
                           decoration: BoxDecoration(
-                            color: AppColors.danger.withValues(alpha: 0.1),
-                            borderRadius: BorderRadius.circular(8),
+                            color: AppColors.danger.withValues(alpha: 0.07),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                                color:
+                                    AppColors.danger.withValues(alpha: 0.18)),
                           ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+                          child: Row(
                             children: [
-                              Text(
-                                'Dead Letters',
-                                style: GoogleFonts.plusJakartaSans(
-                                  fontSize: 10,
-                                  color: AppColors.textSecondaryLight,
+                              Container(
+                                padding: const EdgeInsets.all(6),
+                                decoration: BoxDecoration(
+                                  color:
+                                      AppColors.danger.withValues(alpha: 0.12),
+                                  borderRadius: BorderRadius.circular(6),
                                 ),
+                                child: const Icon(Icons.error_outline_rounded,
+                                    size: 15, color: AppColors.danger),
                               ),
-                              Text(
-                                '$_totalDeadLetters',
-                                style: GoogleFonts.plusJakartaSans(
-                                  fontSize: 20,
-                                  fontWeight: FontWeight.w800,
-                                  color: AppColors.danger,
-                                ),
+                              const SizedBox(width: 10),
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Dead Letters',
+                                    style: GoogleFonts.plusJakartaSans(
+                                      fontSize: 10,
+                                      color: AppColors.danger,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  Text(
+                                    '$_totalDeadLetters',
+                                    style: GoogleFonts.plusJakartaSans(
+                                      fontSize: 22,
+                                      fontWeight: FontWeight.w800,
+                                      color: AppColors.danger,
+                                      height: 1.1,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ],
                           ),

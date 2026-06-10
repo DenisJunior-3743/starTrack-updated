@@ -1,4 +1,4 @@
-﻿// lib/features/notifications/screens/notification_center_screen.dart
+// lib/features/notifications/screens/notification_center_screen.dart
 //
 // MUST StarTrack - Notification Center Screen
 //
@@ -19,6 +19,7 @@ import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_dimensions.dart';
 import '../../../core/router/route_names.dart';
 import '../../../data/local/dao/notification_dao.dart';
+import '../../shared/widgets/settings_drawer.dart';
 import '../bloc/notification_cubit.dart';
 
 // -- Glow blob ---------------------------------------------------------------
@@ -36,7 +37,9 @@ class _GlowBlob extends StatelessWidget {
         height: size,
         decoration: BoxDecoration(
           shape: BoxShape.circle,
-          boxShadow: [BoxShadow(color: color, blurRadius: 80, spreadRadius: 25)],
+          boxShadow: [
+            BoxShadow(color: color, blurRadius: 80, spreadRadius: 25)
+          ],
         ),
       ),
     );
@@ -57,7 +60,12 @@ class _NotificationCenterScreenState extends State<NotificationCenterScreen>
     with SingleTickerProviderStateMixin {
   late TabController _tabCtrl;
 
-  static const _tabFilters = <String?>[null, 'requests', 'opportunity', 'system'];
+  static const _tabFilters = <String?>[
+    null,
+    'requests',
+    'opportunity',
+    'system'
+  ];
   static const _tabLabels = ['All', 'Requests', 'Opportunities', 'System'];
 
   @override
@@ -73,6 +81,41 @@ class _NotificationCenterScreenState extends State<NotificationCenterScreen>
   void dispose() {
     _tabCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _confirmMarkAllRead() async {
+    final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: Text(
+              'Mark all as read?',
+              style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w800),
+            ),
+            content: Text(
+              'This will clear all unread notification indicators.',
+              style: GoogleFonts.plusJakartaSans(),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton.icon(
+                onPressed: () => Navigator.of(dialogContext).pop(true),
+                style: FilledButton.styleFrom(
+                  backgroundColor: AppColors.mustGreen,
+                  foregroundColor: Colors.white,
+                ),
+                icon: const Icon(Icons.done_all_rounded, size: 18),
+                label: const Text('Mark read'),
+              ),
+            ],
+          ),
+        ) ??
+        false;
+
+    if (!confirmed || !mounted) return;
+    context.read<NotificationCubit>().markAllRead();
   }
 
   @override
@@ -91,7 +134,8 @@ class _NotificationCenterScreenState extends State<NotificationCenterScreen>
           if (type == null) return notifs;
           if (type == 'requests') {
             return notifs
-                .where((n) => n.type == 'collaboration' || n.type == 'group_invite')
+                .where((n) =>
+                    n.type == 'collaboration' || n.type == 'group_invite')
                 .toList();
           }
           return notifs.where((n) => n.type == type).toList();
@@ -100,6 +144,7 @@ class _NotificationCenterScreenState extends State<NotificationCenterScreen>
         return Scaffold(
           backgroundColor: Colors.transparent,
           extendBodyBehindAppBar: false,
+          endDrawer: SettingsDrawer(router: GoRouter.of(context)),
           appBar: _buildAppBar(context, isDark, unread),
           body: Container(
             decoration: BoxDecoration(
@@ -139,47 +184,44 @@ class _NotificationCenterScreenState extends State<NotificationCenterScreen>
     );
   }
 
-  PreferredSizeWidget _buildAppBar(BuildContext context, bool isDark, int unread) {
+  PreferredSizeWidget _buildAppBar(
+      BuildContext context, bool isDark, int unread) {
     return AppBar(
       elevation: 0,
       surfaceTintColor: Colors.transparent,
       backgroundColor: isDark
           ? const Color(0xFF0B1222).withValues(alpha: 0.95)
           : const Color(0xFFF8FBFF).withValues(alpha: 0.95),
+      titleSpacing: 20,
       title: Row(
         children: [
-          Container(
-            padding: const EdgeInsets.all(6),
-            decoration: BoxDecoration(
-              color: AppColors.primary.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: const Icon(Icons.notifications_rounded,
-                color: AppColors.primary, size: 18),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
+          Flexible(
             child: Text(
               'Notifications',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: GoogleFonts.plusJakartaSans(
-                  fontSize: 18, fontWeight: FontWeight.w800, letterSpacing: -0.3),
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.3),
             ),
           ),
           if (unread > 0) ...[
-            const SizedBox(width: 6),
+            const SizedBox(width: 8),
             Container(
               constraints: const BoxConstraints(minWidth: 22),
               padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
               decoration: BoxDecoration(
                   color: AppColors.primary,
-                  borderRadius: BorderRadius.circular(AppDimensions.radiusFull)),
+                  borderRadius:
+                      BorderRadius.circular(AppDimensions.radiusFull)),
               child: Text(
                 '$unread',
                 textAlign: TextAlign.center,
                 style: GoogleFonts.plusJakartaSans(
-                    fontSize: 11, fontWeight: FontWeight.w700, color: Colors.white),
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: Colors.white),
               ),
             ),
           ],
@@ -187,16 +229,18 @@ class _NotificationCenterScreenState extends State<NotificationCenterScreen>
       ),
       actions: [
         if (unread > 0)
-          TextButton(
-            onPressed: () => context.read<NotificationCubit>().markAllRead(),
-            child: Text('Mark all read',
-                style: GoogleFonts.plusJakartaSans(
-                    fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.primary)),
+          IconButton(
+            onPressed: _confirmMarkAllRead,
+            icon: const Icon(Icons.done_all_rounded),
+            tooltip: 'Mark all read',
           ),
-        IconButton(
-          icon: const Icon(Icons.tune_rounded),
-          onPressed: () => context.push(Routes.notificationSettings),
-          tooltip: 'Notification settings',
+        Builder(
+          builder: (buttonContext) => IconButton(
+            icon: const Icon(Icons.menu_rounded),
+            color: AppColors.primary,
+            tooltip: 'Menu',
+            onPressed: () => Scaffold.of(buttonContext).openEndDrawer(),
+          ),
         ),
       ],
       bottom: PreferredSize(
@@ -334,11 +378,21 @@ class _NotifTile extends StatelessWidget {
   void _navigateToEntity(BuildContext context) {
     final eid = notif.entityId;
     if (eid == null || eid.isEmpty) return;
+    String? portfolioUserId() {
+      final sender = notif.senderId?.trim();
+      if (sender != null && sender.isNotEmpty) return sender;
+      final authorId = (notif.extra['author_id'] as String?)?.trim();
+      if (authorId != null && authorId.isNotEmpty) return authorId;
+      return null;
+    }
+
     switch (notif.type) {
       case 'collaboration':
-        final postId = notif.extra['post_id'] as String?;
-        if (postId != null && postId.isNotEmpty) {
-          context.push('/project/$postId');
+        final userId = portfolioUserId();
+        if (userId != null) {
+          context.push(
+            RouteNames.authorPortfolio.replaceFirst(':userId', userId),
+          );
         } else {
           context.push(RouteNames.notifications);
         }
@@ -353,13 +407,21 @@ class _NotifTile extends StatelessWidget {
       case 'opportunity':
       case 'achievement':
       case 'moderation':
-        context.push('/project/$eid');
+        final userId = portfolioUserId();
+        if (userId != null) {
+          context.push(
+            RouteNames.authorPortfolio.replaceFirst(':userId', userId),
+          );
+        } else {
+          context.push(RouteNames.notifications);
+        }
         return;
       case 'follow':
         context.push('/profile/$eid');
         return;
       case 'message':
-        final peerId = notif.extra['peer_id'] as String? ?? notif.senderId ?? eid;
+        final peerId =
+            notif.extra['peer_id'] as String? ?? notif.senderId ?? eid;
         if (peerId.isNotEmpty) context.push('/chat/$peerId');
         return;
       case 'endorsement':
@@ -410,7 +472,8 @@ class _NotifTile extends StatelessWidget {
                     ]
                   : [
                       BoxShadow(
-                        color: Colors.black.withValues(alpha: isDark ? 0.18 : 0.05),
+                        color: Colors.black
+                            .withValues(alpha: isDark ? 0.18 : 0.05),
                         blurRadius: 8,
                         offset: const Offset(0, 2),
                       ),
@@ -429,7 +492,9 @@ class _NotifTile extends StatelessWidget {
                       Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Expanded(child: _BodyText(notif: notif, isUnread: isUnread)),
+                          Expanded(
+                              child:
+                                  _BodyText(notif: notif, isUnread: isUnread)),
                           const SizedBox(width: 8),
                           Column(
                             crossAxisAlignment: CrossAxisAlignment.end,
@@ -439,7 +504,8 @@ class _NotifTile extends StatelessWidget {
                                 style: GoogleFonts.plusJakartaSans(
                                     fontSize: 10,
                                     color: isUnread
-                                        ? AppColors.primary.withValues(alpha: 0.8)
+                                        ? AppColors.primary
+                                            .withValues(alpha: 0.8)
                                         : AppColors.textSecondaryLight),
                               ),
                               if (isUnread) ...[
@@ -463,7 +529,8 @@ class _NotifTile extends StatelessWidget {
                                 fontSize: 12,
                                 color: AppColors.textSecondaryLight)),
                       ],
-                      if ((notif.type == 'collaboration' || notif.type == 'group_invite') &&
+                      if ((notif.type == 'collaboration' ||
+                              notif.type == 'group_invite') &&
                           _accepted == null) ...[
                         const SizedBox(height: 12),
                         Row(
@@ -473,9 +540,11 @@ class _NotifTile extends StatelessWidget {
                                 final cubit = context.read<NotificationCubit>();
                                 notif.type == 'group_invite'
                                     ? cubit.respondToGroupInvite(
-                                        notificationId: notif.id, accepted: true)
+                                        notificationId: notif.id,
+                                        accepted: true)
                                     : cubit.respondToCollab(
-                                        notificationId: notif.id, accepted: true);
+                                        notificationId: notif.id,
+                                        accepted: true);
                               },
                               style: FilledButton.styleFrom(
                                 backgroundColor: const Color(0xFF10B981),
@@ -495,14 +564,17 @@ class _NotifTile extends StatelessWidget {
                                 final cubit = context.read<NotificationCubit>();
                                 notif.type == 'group_invite'
                                     ? cubit.respondToGroupInvite(
-                                        notificationId: notif.id, accepted: false)
+                                        notificationId: notif.id,
+                                        accepted: false)
                                     : cubit.respondToCollab(
-                                        notificationId: notif.id, accepted: false);
+                                        notificationId: notif.id,
+                                        accepted: false);
                               },
                               style: OutlinedButton.styleFrom(
                                 foregroundColor: AppColors.danger,
                                 side: BorderSide(
-                                    color: AppColors.danger.withValues(alpha: 0.5)),
+                                    color: AppColors.danger
+                                        .withValues(alpha: 0.5)),
                                 padding: const EdgeInsets.symmetric(
                                     horizontal: 18, vertical: 8),
                                 minimumSize: Size.zero,
@@ -516,7 +588,8 @@ class _NotifTile extends StatelessWidget {
                           ],
                         ),
                       ],
-                      if ((notif.type == 'collaboration' || notif.type == 'group_invite') &&
+                      if ((notif.type == 'collaboration' ||
+                              notif.type == 'group_invite') &&
                           _accepted != null) ...[
                         const SizedBox(height: 8),
                         Container(
@@ -542,7 +615,9 @@ class _NotifTile extends StatelessWidget {
                                       : AppColors.danger),
                               const SizedBox(width: 5),
                               Text(
-                                _accepted! ? 'Request accepted' : 'Request declined',
+                                _accepted!
+                                    ? 'Request accepted'
+                                    : 'Request declined',
                                 style: GoogleFonts.plusJakartaSans(
                                     fontSize: 12,
                                     fontWeight: FontWeight.w600,
@@ -581,8 +656,9 @@ class _AvatarWithBadge extends StatelessWidget {
       avatar = CircleAvatar(
         radius: 24,
         backgroundColor: AppColors.primaryTint10,
-        backgroundImage:
-            notif.senderPhotoUrl != null ? NetworkImage(notif.senderPhotoUrl!) : null,
+        backgroundImage: notif.senderPhotoUrl != null
+            ? NetworkImage(notif.senderPhotoUrl!)
+            : null,
         child: notif.senderPhotoUrl == null
             ? Text(
                 notif.senderName![0].toUpperCase(),
@@ -658,7 +734,10 @@ class _AvatarWithBadge extends StatelessWidget {
       'endorsement' => (Icons.star_rounded, const Color(0xFFF59E0B)),
       'message' => (Icons.send_rounded, AppColors.primary),
       'rating' => (Icons.star_half_rounded, const Color(0xFFF59E0B)),
-      'achievement' => (Icons.local_fire_department_rounded, const Color(0xFFF97316)),
+      'achievement' => (
+          Icons.local_fire_department_rounded,
+          const Color(0xFFF97316)
+        ),
       _ => (null, Colors.transparent),
     };
   }

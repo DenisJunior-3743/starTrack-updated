@@ -1,0 +1,37 @@
+@startuml MUST_StarTrack_LecturerFlow
+!theme plain
+skinparam shadowing false
+skinparam defaultFontName Segoe UI
+skinparam linetype ortho
+
+title Flowchart - Lecturer Journey
+
+start
+:Login as lecturer;
+:Open lecturer dashboard;
+
+if (Create/manage opportunity?) then (Yes)
+  :Create or edit opportunity post;
+  :Save locally and queue sync;
+endif
+
+:Open applicants list;
+:Load applicants from local/remote data;
+:Run ranking using recommendation service;
+:Review fit reasons and scores;
+
+if (Candidate suitable?) then (Yes)
+  :Shortlist candidate;
+else (No)
+  :Keep in review pool;
+endif
+
+if (Need targeted search?) then (Yes)
+  :Use advanced search\n(skill/faculty/course filters);
+endif
+
+:Monitor outcomes and update ratings;
+:Sync updates to cloud when online;
+stop
+
+@enduml

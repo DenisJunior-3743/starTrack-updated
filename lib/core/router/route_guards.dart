@@ -32,23 +32,34 @@ enum UserRole {
 
   /// Parses a role string from the database/Firestore.
   static UserRole fromString(String? value) {
-    switch (value?.toLowerCase()) {
-      case 'student':    return UserRole.student;
-      case 'lecturer':   return UserRole.lecturer;
-      case 'staff':      return UserRole.lecturer; // staff = lecturer
-      case 'admin':      return UserRole.admin;
-      case 'super_admin':return UserRole.superAdmin;
-      default:           return UserRole.guest;
+    switch (value?.trim().toLowerCase()) {
+      case 'student':
+        return UserRole.student;
+      case 'lecturer':
+        return UserRole.lecturer;
+      case 'staff':
+        return UserRole.lecturer; // staff = lecturer
+      case 'admin':
+        return UserRole.admin;
+      case 'super_admin':
+        return UserRole.superAdmin;
+      default:
+        return UserRole.guest;
     }
   }
 
   String get label {
     switch (this) {
-      case UserRole.guest:      return 'Guest';
-      case UserRole.student:    return 'Student';
-      case UserRole.lecturer:   return 'Lecturer / Staff';
-      case UserRole.admin:      return 'Admin';
-      case UserRole.superAdmin: return 'Super Admin';
+      case UserRole.guest:
+        return 'Guest';
+      case UserRole.student:
+        return 'Student';
+      case UserRole.lecturer:
+        return 'Lecturer / Staff';
+      case UserRole.admin:
+        return 'Admin';
+      case UserRole.superAdmin:
+        return 'Super Admin';
     }
   }
 
@@ -141,8 +152,8 @@ class RouteGuards {
   bool canCreatePost() =>
       _isAuthenticated &&
       (_currentRole == UserRole.student ||
-        _currentRole == UserRole.admin ||
-        _currentRole == UserRole.superAdmin);
+          _currentRole == UserRole.admin ||
+          _currentRole == UserRole.superAdmin);
 
   /// Returns true if the user can send collaboration requests.
   bool canCollaborate() => _isAuthenticated;

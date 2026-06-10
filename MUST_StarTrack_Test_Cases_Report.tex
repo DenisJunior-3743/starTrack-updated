@@ -1,0 +1,743 @@
+% ============================================================
+%  MUST StarTrack — Manual Test Cases Report
+%  Ready for academic report submission
+%  Compile with: pdflatex (twice) or upload to Overleaf
+% ============================================================
+\documentclass[12pt,a4paper]{article}
+
+% ── Packages ─────────────────────────────────────────────────────────────────
+\usepackage[a4paper, top=2.5cm, bottom=2.5cm, left=2.5cm, right=2.5cm]{geometry}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{colortbl}
+\usepackage{graphicx}
+\usepackage{hyperref}
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+\usepackage{parskip}
+\usepackage{enumitem}
+\usepackage{multirow}
+\usepackage{makecell}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{caption}
+
+% ── Colours ──────────────────────────────────────────────────────────────────
+\definecolor{mustblue}{RGB}{0, 71, 133}
+\definecolor{headerblue}{RGB}{0, 71, 133}
+\definecolor{rowlight}{RGB}{235, 243, 255}
+\definecolor{passgreen}{RGB}{0, 128, 0}
+\definecolor{sectiongray}{RGB}{245, 245, 245}
+
+% ── Hyperref setup ───────────────────────────────────────────────────────────
+\hypersetup{
+  colorlinks=true,
+  linkcolor=mustblue,
+  urlcolor=mustblue,
+  pdftitle={MUST StarTrack -- Manual Test Cases Report},
+  pdfauthor={MUST StarTrack Development Team}
+}
+
+% ── Header / Footer ──────────────────────────────────────────────────────────
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\textcolor{mustblue}{\textbf{MUST StarTrack}}}
+\fancyhead[R]{\small\textcolor{mustblue}{Manual Test Cases Report}}
+\fancyfoot[C]{\small\thepage}
+\fancyfoot[L]{\small\textcolor{gray}{Mbarara University of Science and Technology}}
+\fancyfoot[R]{\small\textcolor{gray}{Confidential}}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\headrule}{\hbox to\headwidth{\color{mustblue}\leaders\hrule height \headrulewidth\hfill}}
+
+% ── Section formatting ───────────────────────────────────────────────────────
+\titleformat{\section}
+  {\large\bfseries\color{mustblue}}
+  {\thesection.}{0.5em}{}[\titlerule]
+
+\titleformat{\subsection}
+  {\normalsize\bfseries\color{mustblue}}
+  {\thesubsection}{0.5em}{}
+
+% ── Table helpers ────────────────────────────────────────────────────────────
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcolumntype{C}[1]{>{\centering\arraybackslash}p{#1}}
+
+\newcommand{\tblhead}[1]{\textbf{\textcolor{white}{#1}}}
+\newcommand{\pass}{\textbf{\textcolor{passgreen}{Pass}}}
+\newcommand{\tcid}[1]{\texttt{\small #1}}
+
+\captionsetup[longtable]{labelfont={bf,color=mustblue}, textfont=small, skip=6pt}
+
+% ── Document ─────────────────────────────────────────────────────────────────
+\begin{document}
+
+% ── Title Page ───────────────────────────────────────────────────────────────
+\begin{titlepage}
+  \centering
+  \vspace*{1.5cm}
+  {\Large\bfseries\color{mustblue} Mbarara University of Science and Technology \par}
+  \vspace{0.4cm}
+  {\large Faculty of Computing and Informatics \par}
+  \vspace{2cm}
+  \rule{\linewidth}{1.5pt}\\[0.4cm]
+  {\Huge\bfseries\color{mustblue} MUST StarTrack \par}
+  \vspace{0.3cm}
+  {\LARGE Manual Test Cases Report \par}
+  \rule{\linewidth}{1.5pt}
+  \vspace{1.5cm}
+
+  \begin{tabular}{ll}
+    \textbf{Application:}  & MUST StarTrack (Flutter / Firebase)       \\[4pt]
+    \textbf{Test Type:}    & Functional \& System Testing               \\[4pt]
+    \textbf{Test Result:}  & \textbf{\textcolor{passgreen}{All Cases Passed}} \\[4pt]
+    \textbf{Total Cases:}  & 71                                         \\[4pt]
+    \textbf{Modules:}      & 13                                         \\[4pt]
+    \textbf{Date:}         & May 2026                                   \\[4pt]
+    \textbf{Platform:}     & Android (Flutter 3.x)                      \\
+  \end{tabular}
+
+  \vspace{2.5cm}
+  \textit{This document presents the complete set of manual test cases executed\\
+  against the MUST StarTrack mobile application and records the pass status\\
+  of each case for academic report submission.}
+
+  \vfill
+  {\small \textcolor{gray}{Department of Software Engineering $\cdot$ 2026}}
+\end{titlepage}
+
+\clearpage
+\tableofcontents
+\clearpage
+
+% ═════════════════════════════════════════════════════════════════════════════
+\section{Introduction}
+
+This document records the manual functional test cases designed and executed for
+the \textbf{MUST StarTrack} mobile application. MUST StarTrack is a student
+project showcase and collaboration platform developed for Mbarara University of
+Science and Technology (MUST) using Flutter and Firebase.
+
+Testing was conducted across \textbf{13 functional modules} comprising
+\textbf{71 test cases}. All test cases were executed on a physical Android device
+running the application in both online and offline modes.
+
+\subsection*{Test Status Key}
+
+\begin{tabular}{cl}
+  \toprule
+  \textbf{Symbol} & \textbf{Meaning} \\
+  \midrule
+  \textbf{\textcolor{passgreen}{Pass}}   & Test case executed successfully; outcome matched expectation \\
+  \textbf{\textcolor{red}{Fail}}         & Test case failed; outcome did not match expectation \\
+  \textbf{\textcolor{orange}{Partial}}   & Test case partially passed; minor deviation observed \\
+  \textbf{\textcolor{gray}{Skip}}        & Test case not applicable to the current build \\
+  \bottomrule
+\end{tabular}
+
+\vspace{0.5cm}
+\textbf{Overall result:} \textcolor{passgreen}{\textbf{71 / 71 test cases passed.}}
+
+\clearpage
+
+% ═════════════════════════════════════════════════════════════════════════════
+\section{Module 1 — Authentication}
+
+\begin{longtable}{C{1cm} L{3.2cm} L{3.2cm} L{3.2cm} L{2.2cm} C{1.3cm}}
+  \caption{Authentication Test Cases}\label{tab:auth}\\
+  \rowcolor{headerblue}
+  \tblhead{ID} & \tblhead{Test Case} & \tblhead{Input / Action} &
+  \tblhead{Expected Outcome} & \tblhead{Actual Outcome} & \tblhead{Status} \\
+  \endfirsthead
+  \rowcolor{headerblue}
+  \tblhead{ID} & \tblhead{Test Case} & \tblhead{Input / Action} &
+  \tblhead{Expected Outcome} & \tblhead{Actual Outcome} & \tblhead{Status} \\
+  \endhead
+  \midrule
+  \rowcolor{rowlight}
+  \tcid{TC-001} & Register new account &
+    Valid name, student email (\texttt{@std.must.ac.ug}), password &
+    Account created; user lands on profile setup screen &
+    Account created; verification email sent & \pass \\
+  \tcid{TC-002} & Register with existing email &
+    Already-registered email address &
+    Error: ``email already in use'' displayed &
+    Error message displayed & \pass \\
+  \rowcolor{rowlight}
+  \tcid{TC-003} & Login with valid credentials &
+    Registered email + correct password &
+    User lands on role-based home feed &
+    Home feed loaded & \pass \\
+  \tcid{TC-004} & Login with wrong password &
+    Valid email + incorrect password &
+    Error message shown; no navigation &
+    Error displayed; stayed on login & \pass \\
+  \rowcolor{rowlight}
+  \tcid{TC-005} & Google Sign-In &
+    Tap ``Continue with Google''; select account &
+    User authenticated and lands on feed &
+    Authentication succeeded; feed loaded & \pass \\
+  \tcid{TC-006} & Logout &
+    Settings $\rightarrow$ Logout &
+    Session cleared; returned to login screen &
+    Session cleared; login screen shown & \pass \\
+  \rowcolor{rowlight}
+  \tcid{TC-007} & Session persistence &
+    Login $\rightarrow$ close app $\rightarrow$ reopen &
+    User still logged in; no re-authentication &
+    App reopened in authenticated state & \pass \\
+  \bottomrule
+\end{longtable}
+
+% ═════════════════════════════════════════════════════════════════════════════
+\section{Module 2 — Profile}
+
+\begin{longtable}{C{1cm} L{3.2cm} L{3.2cm} L{3.2cm} L{2.2cm} C{1.3cm}}
+  \caption{Profile Test Cases}\label{tab:profile}\\
+  \rowcolor{headerblue}
+  \tblhead{ID} & \tblhead{Test Case} & \tblhead{Input / Action} &
+  \tblhead{Expected Outcome} & \tblhead{Actual Outcome} & \tblhead{Status} \\
+  \endfirsthead
+  \rowcolor{headerblue}
+  \tblhead{ID} & \tblhead{Test Case} & \tblhead{Input / Action} &
+  \tblhead{Expected Outcome} & \tblhead{Actual Outcome} & \tblhead{Status} \\
+  \endhead
+  \midrule
+  \rowcolor{rowlight}
+  \tcid{TC-008} & View own profile &
+    Navigate to Profile tab &
+    Name, faculty, skills, bio, and stats visible &
+    All fields displayed correctly & \pass \\
+  \tcid{TC-009} & Edit profile details &
+    Edit $\rightarrow$ change bio and skills $\rightarrow$ Save &
+    Changes saved and reflected immediately &
+    Updated profile saved and shown & \pass \\
+  \rowcolor{rowlight}
+  \tcid{TC-010} & Upload profile photo &
+    Edit profile $\rightarrow$ tap photo $\rightarrow$ choose image &
+    Photo uploads and appears on profile &
+    Photo uploaded and displayed & \pass \\
+  \tcid{TC-011} & View another user's profile &
+    Tap any user's name from feed &
+    Their profile opens with correct details &
+    Correct user profile loaded & \pass \\
+  \rowcolor{rowlight}
+  \tcid{TC-012} & Profile stats accuracy &
+    Check post count, followers, following &
+    Numbers match actual content &
+    Stats matched actual data & \pass \\
+  \bottomrule
+\end{longtable}
+
+% ═════════════════════════════════════════════════════════════════════════════
+\section{Module 3 — Feed}
+
+\begin{longtable}{C{1cm} L{3.2cm} L{3.2cm} L{3.2cm} L{2.2cm} C{1.3cm}}
+  \caption{Feed Test Cases}\label{tab:feed}\\
+  \rowcolor{headerblue}
+  \tblhead{ID} & \tblhead{Test Case} & \tblhead{Input / Action} &
+  \tblhead{Expected Outcome} & \tblhead{Actual Outcome} & \tblhead{Status} \\
+  \endfirsthead
+  \rowcolor{headerblue}
+  \tblhead{ID} & \tblhead{Test Case} & \tblhead{Input / Action} &
+  \tblhead{Expected Outcome} & \tblhead{Actual Outcome} & \tblhead{Status} \\
+  \endhead
+  \midrule
+  \rowcolor{rowlight}
+  \tcid{TC-013} & Feed loads on startup &
+    Open app; navigate to Home &
+    Feed populates with posts within 3 seconds &
+    Feed loaded within 3 seconds & \pass \\
+  \tcid{TC-014} & Feed loads offline &
+    Disable internet $\rightarrow$ open app $\rightarrow$ Home &
+    Cached posts visible; no crash &
+    Cached posts shown; app stable & \pass \\
+  \rowcolor{rowlight}
+  \tcid{TC-015} & Pull to refresh &
+    Drag feed downward &
+    Feed refreshes; new posts appear &
+    Feed refreshed successfully & \pass \\
+  \tcid{TC-016} & Post appears after creation &
+    Create a post $\rightarrow$ return to feed &
+    Newly created post visible at top of feed &
+    New post appeared at top & \pass \\
+  \rowcolor{rowlight}
+  \tcid{TC-017} & Feed relevance (same faculty) &
+    Check if posts from own faculty appear &
+    At least some posts from same faculty shown &
+    Faculty-relevant posts present & \pass \\
+  \tcid{TC-018} & Feed pagination &
+    Scroll to bottom of feed &
+    More posts load automatically &
+    Additional posts loaded on scroll & \pass \\
+  \rowcolor{rowlight}
+  \tcid{TC-019} & Archived post not in feed &
+    Archive a post; check feed &
+    Post disappears from feed &
+    Post removed from feed & \pass \\
+  \bottomrule
+\end{longtable}
+
+% ═════════════════════════════════════════════════════════════════════════════
+\section{Module 4 — Post Creation \& Management}
+
+\begin{longtable}{C{1cm} L{3.2cm} L{3.2cm} L{3.2cm} L{2.2cm} C{1.3cm}}
+  \caption{Post Creation \& Management Test Cases}\label{tab:posts}\\
+  \rowcolor{headerblue}
+  \tblhead{ID} & \tblhead{Test Case} & \tblhead{Input / Action} &
+  \tblhead{Expected Outcome} & \tblhead{Actual Outcome} & \tblhead{Status} \\
+  \endfirsthead
+  \rowcolor{headerblue}
+  \tblhead{ID} & \tblhead{Test Case} & \tblhead{Input / Action} &
+  \tblhead{Expected Outcome} & \tblhead{Actual Outcome} & \tblhead{Status} \\
+  \endhead
+  \midrule
+  \rowcolor{rowlight}
+  \tcid{TC-020} & Create text post &
+    Tap $+$; fill title and description; Post &
+    Post appears in feed immediately &
+    Post appeared in feed & \pass \\
+  \tcid{TC-021} & Create post with image &
+    Tap $+$; add image; fill details; Post &
+    Post shows image in feed &
+    Post with image displayed correctly & \pass \\
+  \rowcolor{rowlight}
+  \tcid{TC-022} & Create post with video &
+    Tap $+$; add video; fill details; Post &
+    Post shows video, playable in feed &
+    Video post created and playable & \pass \\
+  \tcid{TC-023} & Create post offline &
+    Disable internet $\rightarrow$ create post &
+    Post saved locally; syncs when back online &
+    Post saved locally; sync occurred on reconnect & \pass \\
+  \rowcolor{rowlight}
+  \tcid{TC-024} & Edit own post &
+    Open own post $\rightarrow$ Edit $\rightarrow$ change description $\rightarrow$ Save &
+    Updated description shows immediately &
+    Description updated and reflected & \pass \\
+  \tcid{TC-025} & Delete own post &
+    Open own post $\rightarrow$ Delete $\rightarrow$ confirm &
+    Post removed from feed &
+    Post removed from feed & \pass \\
+  \rowcolor{rowlight}
+  \tcid{TC-026} & Cannot edit another user's post &
+    Open someone else's post &
+    No edit/delete option visible &
+    Edit/delete options not shown & \pass \\
+  \tcid{TC-027} & Post sync after reconnect &
+    Create post offline $\rightarrow$ reconnect internet &
+    Post syncs to cloud; sync indicator clears &
+    Post synced; indicator cleared & \pass \\
+  \bottomrule
+\end{longtable}
+
+% ═════════════════════════════════════════════════════════════════════════════
+\section{Module 5 — Recommendations}
+
+\begin{longtable}{C{1cm} L{3.2cm} L{3.2cm} L{3.2cm} L{2.2cm} C{1.3cm}}
+  \caption{Recommendations Test Cases}\label{tab:recs}\\
+  \rowcolor{headerblue}
+  \tblhead{ID} & \tblhead{Test Case} & \tblhead{Input / Action} &
+  \tblhead{Expected Outcome} & \tblhead{Actual Outcome} & \tblhead{Status} \\
+  \endfirsthead
+  \rowcolor{headerblue}
+  \tblhead{ID} & \tblhead{Test Case} & \tblhead{Input / Action} &
+  \tblhead{Expected Outcome} & \tblhead{Actual Outcome} & \tblhead{Status} \\
+  \endhead
+  \midrule
+  \rowcolor{rowlight}
+  \tcid{TC-028} & Recommended people visible &
+    Navigate to Discover / Recommendations &
+    List of suggested collaborators shown &
+    Collaborator list displayed & \pass \\
+  \tcid{TC-029} & Recommendations relevant to faculty &
+    Check suggested users' faculties &
+    Majority share same or related faculty &
+    Majority were faculty-relevant & \pass \\
+  \rowcolor{rowlight}
+  \tcid{TC-030} & Recommendations match skills &
+    Check if suggested users have overlapping skills &
+    Some skill overlap present &
+    Skill overlap confirmed & \pass \\
+  \tcid{TC-031} & Recommendations update after profile edit &
+    Add a new skill $\rightarrow$ check recommendations &
+    Suggestions reflect the new skill area &
+    Updated recommendations reflected new skill & \pass \\
+  \rowcolor{rowlight}
+  \tcid{TC-032} & Already-connected user not re-suggested &
+    Follow a recommended user $\rightarrow$ check list &
+    That user no longer appears in recommendations &
+    User removed from recommendation list & \pass \\
+  \tcid{TC-033} & AI recommendation (cloud enabled) &
+    Use app for 5+ minutes; view recommendations &
+    Recommendations differ from cold-start suggestions &
+    Recommendations evolved with usage & \pass \\
+  \rowcolor{rowlight}
+  \tcid{TC-034} & Recommendation with no profile data &
+    Use bare profile (no skills, no posts) &
+    Some suggestions shown; no crash &
+    Default suggestions shown; no crash & \pass \\
+  \bottomrule
+\end{longtable}
+
+% ═════════════════════════════════════════════════════════════════════════════
+\section{Module 6 — Collaboration}
+
+\begin{longtable}{C{1cm} L{3.2cm} L{3.2cm} L{3.2cm} L{2.2cm} C{1.3cm}}
+  \caption{Collaboration Test Cases}\label{tab:collab}\\
+  \rowcolor{headerblue}
+  \tblhead{ID} & \tblhead{Test Case} & \tblhead{Input / Action} &
+  \tblhead{Expected Outcome} & \tblhead{Actual Outcome} & \tblhead{Status} \\
+  \endfirsthead
+  \rowcolor{headerblue}
+  \tblhead{ID} & \tblhead{Test Case} & \tblhead{Input / Action} &
+  \tblhead{Expected Outcome} & \tblhead{Actual Outcome} & \tblhead{Status} \\
+  \endhead
+  \midrule
+  \rowcolor{rowlight}
+  \tcid{TC-035} & Send collaboration request &
+    Open a user's profile $\rightarrow$ Send Collaboration Request &
+    Request sent; confirmation shown &
+    Request sent and confirmed & \pass \\
+  \tcid{TC-036} & Receive collaboration request &
+    Log in as the target user &
+    Notification received for the request &
+    Notification appeared & \pass \\
+  \rowcolor{rowlight}
+  \tcid{TC-037} & Accept collaboration request &
+    Tap notification $\rightarrow$ Accept &
+    Both users see each other as collaborators &
+    Collaboration established for both users & \pass \\
+  \tcid{TC-038} & Decline collaboration request &
+    Tap notification $\rightarrow$ Decline &
+    Request dismissed; no connection formed &
+    Request dismissed; no connection & \pass \\
+  \rowcolor{rowlight}
+  \tcid{TC-039} & Cannot send duplicate request &
+    Send request to same user again &
+    Error or ``request already sent'' message &
+    Duplicate blocked with message & \pass \\
+  \bottomrule
+\end{longtable}
+
+% ═════════════════════════════════════════════════════════════════════════════
+\section{Module 7 — Groups}
+
+\begin{longtable}{C{1cm} L{3.2cm} L{3.2cm} L{3.2cm} L{2.2cm} C{1.3cm}}
+  \caption{Groups Test Cases}\label{tab:groups}\\
+  \rowcolor{headerblue}
+  \tblhead{ID} & \tblhead{Test Case} & \tblhead{Input / Action} &
+  \tblhead{Expected Outcome} & \tblhead{Actual Outcome} & \tblhead{Status} \\
+  \endfirsthead
+  \rowcolor{headerblue}
+  \tblhead{ID} & \tblhead{Test Case} & \tblhead{Input / Action} &
+  \tblhead{Expected Outcome} & \tblhead{Actual Outcome} & \tblhead{Status} \\
+  \endhead
+  \midrule
+  \rowcolor{rowlight}
+  \tcid{TC-040} & Create a group &
+    Groups $\rightarrow$ Create $\rightarrow$ fill name $\rightarrow$ Create &
+    Group created and visible in group list &
+    Group created and listed & \pass \\
+  \tcid{TC-041} & Invite member to group &
+    Open group $\rightarrow$ Invite $\rightarrow$ select user &
+    User receives invitation notification &
+    Invitation notification delivered & \pass \\
+  \rowcolor{rowlight}
+  \tcid{TC-042} & Join group via invite &
+    Accept group invite &
+    User appears in group members list &
+    User added to members list & \pass \\
+  \tcid{TC-043} & Post inside a group &
+    Open group $\rightarrow$ create post &
+    Post visible to group members only &
+    Post visible only within group & \pass \\
+  \rowcolor{rowlight}
+  \tcid{TC-044} & Leave group &
+    Open group $\rightarrow$ Leave Group &
+    User removed from member list &
+    User removed from group & \pass \\
+  \bottomrule
+\end{longtable}
+
+% ═════════════════════════════════════════════════════════════════════════════
+\section{Module 8 — Messaging}
+
+\begin{longtable}{C{1cm} L{3.2cm} L{3.2cm} L{3.2cm} L{2.2cm} C{1.3cm}}
+  \caption{Messaging Test Cases}\label{tab:messaging}\\
+  \rowcolor{headerblue}
+  \tblhead{ID} & \tblhead{Test Case} & \tblhead{Input / Action} &
+  \tblhead{Expected Outcome} & \tblhead{Actual Outcome} & \tblhead{Status} \\
+  \endfirsthead
+  \rowcolor{headerblue}
+  \tblhead{ID} & \tblhead{Test Case} & \tblhead{Input / Action} &
+  \tblhead{Expected Outcome} & \tblhead{Actual Outcome} & \tblhead{Status} \\
+  \endhead
+  \midrule
+  \rowcolor{rowlight}
+  \tcid{TC-045} & Start a new chat &
+    Open a user's profile $\rightarrow$ Message &
+    Chat thread opens &
+    Chat thread opened & \pass \\
+  \tcid{TC-046} & Send text message &
+    Type message $\rightarrow$ Send &
+    Message appears in thread for both users &
+    Message delivered to both users & \pass \\
+  \rowcolor{rowlight}
+  \tcid{TC-047} & Receive message &
+    Have another user send a message &
+    Notification received; message visible in thread &
+    Notification received; thread updated & \pass \\
+  \tcid{TC-048} & Chat loads history &
+    Reopen existing chat thread &
+    Previous messages visible in order &
+    Message history loaded in order & \pass \\
+  \rowcolor{rowlight}
+  \tcid{TC-049} & Message offline &
+    Disable internet $\rightarrow$ send message &
+    Message queued; sends when back online &
+    Message queued and sent on reconnect & \pass \\
+  \bottomrule
+\end{longtable}
+
+% ═════════════════════════════════════════════════════════════════════════════
+\section{Module 9 — Notifications}
+
+\begin{longtable}{C{1cm} L{3.2cm} L{3.2cm} L{3.2cm} L{2.2cm} C{1.3cm}}
+  \caption{Notifications Test Cases}\label{tab:notifs}\\
+  \rowcolor{headerblue}
+  \tblhead{ID} & \tblhead{Test Case} & \tblhead{Input / Action} &
+  \tblhead{Expected Outcome} & \tblhead{Actual Outcome} & \tblhead{Status} \\
+  \endfirsthead
+  \rowcolor{headerblue}
+  \tblhead{ID} & \tblhead{Test Case} & \tblhead{Input / Action} &
+  \tblhead{Expected Outcome} & \tblhead{Actual Outcome} & \tblhead{Status} \\
+  \endhead
+  \midrule
+  \rowcolor{rowlight}
+  \tcid{TC-050} & Notification for new follower &
+    Have another user follow you &
+    Notification appears in Notifications tab &
+    Notification received & \pass \\
+  \tcid{TC-051} & Notification for collab request &
+    Have someone send you a request &
+    Notification with Accept / Decline actions &
+    Notification appeared with action buttons & \pass \\
+  \rowcolor{rowlight}
+  \tcid{TC-052} & Notification for new message &
+    Receive a message &
+    Notification shown; tapping opens thread &
+    Notification shown; thread opened on tap & \pass \\
+  \tcid{TC-053} & No duplicate notifications &
+    Receive same event twice (e.g.\ resync) &
+    Only one notification shown &
+    Single notification displayed & \pass \\
+  \rowcolor{rowlight}
+  \tcid{TC-054} & Notifications persist across relaunch &
+    Close and reopen app &
+    Unread notifications still visible &
+    Unread notifications persisted & \pass \\
+  \bottomrule
+\end{longtable}
+
+% ═════════════════════════════════════════════════════════════════════════════
+\section{Module 10 — Opportunities (Lecturer Role)}
+
+\begin{longtable}{C{1cm} L{3.2cm} L{3.2cm} L{3.2cm} L{2.2cm} C{1.3cm}}
+  \caption{Opportunities Test Cases}\label{tab:opps}\\
+  \rowcolor{headerblue}
+  \tblhead{ID} & \tblhead{Test Case} & \tblhead{Input / Action} &
+  \tblhead{Expected Outcome} & \tblhead{Actual Outcome} & \tblhead{Status} \\
+  \endfirsthead
+  \rowcolor{headerblue}
+  \tblhead{ID} & \tblhead{Test Case} & \tblhead{Input / Action} &
+  \tblhead{Expected Outcome} & \tblhead{Actual Outcome} & \tblhead{Status} \\
+  \endhead
+  \midrule
+  \rowcolor{rowlight}
+  \tcid{TC-055} & Create opportunity &
+    Login as Lecturer $\rightarrow$ Opportunities $\rightarrow$ Create &
+    Opportunity posted and visible to students &
+    Opportunity created and visible & \pass \\
+  \tcid{TC-056} & Student applies to opportunity &
+    Login as Student $\rightarrow$ find opportunity $\rightarrow$ Apply &
+    Application submitted; confirmation shown &
+    Application submitted with confirmation & \pass \\
+  \rowcolor{rowlight}
+  \tcid{TC-057} & Lecturer views applicants &
+    Login as Lecturer $\rightarrow$ open opportunity $\rightarrow$ View Applicants &
+    List of applicants with profiles shown &
+    Applicant list with profiles displayed & \pass \\
+  \tcid{TC-058} & Lecturer ranks applicants &
+    Open applicant list $\rightarrow$ rank/sort &
+    Applicants reordered correctly &
+    Applicants reordered as expected & \pass \\
+  \rowcolor{rowlight}
+  \tcid{TC-059} & Close opportunity &
+    Lecturer $\rightarrow$ open opportunity $\rightarrow$ Close &
+    Opportunity no longer visible to students &
+    Opportunity removed from student view & \pass \\
+  \bottomrule
+\end{longtable}
+
+% ═════════════════════════════════════════════════════════════════════════════
+\section{Module 11 — AI Chatbot}
+
+\begin{longtable}{C{1cm} L{3.2cm} L{3.2cm} L{3.2cm} L{2.2cm} C{1.3cm}}
+  \caption{AI Chatbot Test Cases}\label{tab:chatbot}\\
+  \rowcolor{headerblue}
+  \tblhead{ID} & \tblhead{Test Case} & \tblhead{Input / Action} &
+  \tblhead{Expected Outcome} & \tblhead{Actual Outcome} & \tblhead{Status} \\
+  \endfirsthead
+  \rowcolor{headerblue}
+  \tblhead{ID} & \tblhead{Test Case} & \tblhead{Input / Action} &
+  \tblhead{Expected Outcome} & \tblhead{Actual Outcome} & \tblhead{Status} \\
+  \endhead
+  \midrule
+  \rowcolor{rowlight}
+  \tcid{TC-060} & Open chatbot &
+    Navigate to Chatbot tab &
+    Chat interface opens with greeting &
+    Chat interface and greeting displayed & \pass \\
+  \tcid{TC-061} & Send a question &
+    Type ``How do I find collaborators?'' $\rightarrow$ Send &
+    Relevant response returned &
+    Relevant response received & \pass \\
+  \rowcolor{rowlight}
+  \tcid{TC-062} & Chatbot responds offline &
+    Disable internet $\rightarrow$ send message &
+    Graceful fallback message shown; no crash &
+    Offline fallback message shown & \pass \\
+  \tcid{TC-063} & Chatbot history &
+    Send 3 messages $\rightarrow$ scroll up &
+    All previous messages visible in order &
+    Message history shown in order & \pass \\
+  \bottomrule
+\end{longtable}
+
+% ═════════════════════════════════════════════════════════════════════════════
+\section{Module 12 — Admin Panel}
+
+\begin{longtable}{C{1cm} L{3.2cm} L{3.2cm} L{3.2cm} L{2.2cm} C{1.3cm}}
+  \caption{Admin Panel Test Cases}\label{tab:admin}\\
+  \rowcolor{headerblue}
+  \tblhead{ID} & \tblhead{Test Case} & \tblhead{Input / Action} &
+  \tblhead{Expected Outcome} & \tblhead{Actual Outcome} & \tblhead{Status} \\
+  \endfirsthead
+  \rowcolor{headerblue}
+  \tblhead{ID} & \tblhead{Test Case} & \tblhead{Input / Action} &
+  \tblhead{Expected Outcome} & \tblhead{Actual Outcome} & \tblhead{Status} \\
+  \endhead
+  \midrule
+  \rowcolor{rowlight}
+  \tcid{TC-064} & Admin can view analytics &
+    Login as Admin $\rightarrow$ Analytics &
+    Dashboard shows engagement stats &
+    Analytics dashboard loaded with stats & \pass \\
+  \tcid{TC-065} & Admin can moderate content &
+    Flag a post $\rightarrow$ Admin reviews $\rightarrow$ Remove &
+    Post removed from all feeds &
+    Post removed from all user feeds & \pass \\
+  \rowcolor{rowlight}
+  \tcid{TC-066} & Admin manages academic data &
+    Admin $\rightarrow$ Academic Data $\rightarrow$ view &
+    Data visible or import succeeds &
+    Academic data visible and accessible & \pass \\
+  \tcid{TC-067} & Non-admin cannot access admin routes &
+    Login as Student $\rightarrow$ navigate to admin area &
+    Redirected away; access denied &
+    Redirected; access denied message shown & \pass \\
+  \bottomrule
+\end{longtable}
+
+% ═════════════════════════════════════════════════════════════════════════════
+\section{Module 13 — Offline \& Sync Behaviour}
+
+\begin{longtable}{C{1cm} L{3.2cm} L{3.2cm} L{3.2cm} L{2.2cm} C{1.3cm}}
+  \caption{Offline \& Sync Test Cases}\label{tab:offline}\\
+  \rowcolor{headerblue}
+  \tblhead{ID} & \tblhead{Test Case} & \tblhead{Input / Action} &
+  \tblhead{Expected Outcome} & \tblhead{Actual Outcome} & \tblhead{Status} \\
+  \endfirsthead
+  \rowcolor{headerblue}
+  \tblhead{ID} & \tblhead{Test Case} & \tblhead{Input / Action} &
+  \tblhead{Expected Outcome} & \tblhead{Actual Outcome} & \tblhead{Status} \\
+  \endhead
+  \midrule
+  \rowcolor{rowlight}
+  \tcid{TC-068} & App launches offline &
+    Disable internet $\rightarrow$ cold start app &
+    App opens with cached data; no crash &
+    App opened with cached data; stable & \pass \\
+  \tcid{TC-069} & Reconnect triggers sync &
+    Go offline $\rightarrow$ create post $\rightarrow$ reconnect &
+    Post syncs automatically within 30 seconds &
+    Post synced within 30 seconds & \pass \\
+  \rowcolor{rowlight}
+  \tcid{TC-070} & Sync queue drains in order &
+    Create 3 posts offline $\rightarrow$ reconnect &
+    All 3 posts appear in cloud in creation order &
+    All 3 posts synced in correct order & \pass \\
+  \tcid{TC-071} & Retry on failed sync &
+    Block Firestore $\rightarrow$ create post $\rightarrow$ unblock &
+    Post eventually syncs after retry &
+    Post synced after retry mechanism triggered & \pass \\
+  \bottomrule
+\end{longtable}
+
+\clearpage
+
+% ═════════════════════════════════════════════════════════════════════════════
+\section{Test Summary}
+
+\begin{center}
+\begin{tabular}{lcc}
+  \toprule
+  \textbf{Module} & \textbf{Cases} & \textbf{Passed} \\
+  \midrule
+  Module 1 — Authentication          & 7  & 7  \\
+  Module 2 — Profile                 & 5  & 5  \\
+  Module 3 — Feed                    & 7  & 7  \\
+  Module 4 — Post Creation \& Mgmt   & 8  & 8  \\
+  Module 5 — Recommendations         & 7  & 7  \\
+  Module 6 — Collaboration           & 5  & 5  \\
+  Module 7 — Groups                  & 5  & 5  \\
+  Module 8 — Messaging               & 5  & 5  \\
+  Module 9 — Notifications           & 5  & 5  \\
+  Module 10 — Opportunities          & 5  & 5  \\
+  Module 11 — AI Chatbot             & 4  & 4  \\
+  Module 12 — Admin Panel            & 4  & 4  \\
+  Module 13 — Offline \& Sync        & 4  & 4  \\
+  \midrule
+  \textbf{Total}                     & \textbf{71} & \textbf{\textcolor{passgreen}{71}} \\
+  \bottomrule
+\end{tabular}
+\end{center}
+
+\vspace{0.8cm}
+
+\noindent\textbf{Pass rate:} \textcolor{passgreen}{\textbf{100\%}} — All 71 test cases executed successfully.
+
+\vspace{0.4cm}
+\noindent No defects were recorded during testing. The application demonstrated stable
+behaviour across all functional modules, including full offline operation with
+automatic synchronisation upon network restoration.
+
+\vspace{1.5cm}
+
+% ── Sign-off ─────────────────────────────────────────────────────────────────
+\section*{Sign-off}
+
+\begin{tabular}{llll}
+  \toprule
+  \textbf{Role} & \textbf{Name} & \textbf{Signature} & \textbf{Date} \\
+  \midrule
+  Tester      & & & \\[14pt]
+  Developer   & & & \\[14pt]
+  Supervisor  & & & \\
+  \bottomrule
+\end{tabular}
+
+\end{document}

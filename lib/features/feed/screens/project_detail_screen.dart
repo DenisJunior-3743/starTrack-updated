@@ -1,4 +1,4 @@
-﻿// lib/features/feed/screens/project_detail_screen.dart
+// lib/features/feed/screens/project_detail_screen.dart
 //
 // MUST StarTrack â€” Project Detail Screen (Phase 3)
 //
@@ -30,6 +30,7 @@ import '../../../core/constants/app_dimensions.dart';
 import '../../../core/utils/media_path_utils.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:uuid/uuid.dart';
+import 'dart:convert';
 
 import '../../../core/di/injection_container.dart';
 import '../../../data/local/dao/activity_log_dao.dart';
@@ -69,6 +70,8 @@ class _GlowBlob extends StatelessWidget {
     );
   }
 }
+
+String _displaySkillOrTag(String value) => value.replaceAll('_', ' ');
 
 class ProjectDetailScreen extends StatefulWidget {
   final String postId;
@@ -177,6 +180,29 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
                 'author_id': post.authorId,
                 'post_id': post.id,
                 'post_title': post.title,
+              },
+            );
+            await _syncQueue.enqueue(
+              operation: 'create',
+              entity: 'activity_logs',
+              entityId: 'view_post_${uid}_${post.id}',
+              payload: {
+                'id': 'view_post_${uid}_${post.id}',
+                'user_id': uid,
+                'action': 'view_post',
+                'entity_type': DatabaseSchema.tablePosts,
+                'entity_id': post.id,
+                'metadata': {
+                  'post_title': post.title,
+                  'author_id': post.authorId,
+                  'post_type': post.type,
+                },
+                'metadata_json': jsonEncode({
+                  'post_title': post.title,
+                  'author_id': post.authorId,
+                  'post_type': post.type,
+                }),
+                'created_at': DateTime.now().toIso8601String(),
               },
             );
             debugPrint(
@@ -739,15 +765,8 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final bgTop = isDark ? const Color(0xFF061845) : const Color(0xFFF8FBFF);
-    final bgBottom =
-        isDark ? const Color(0xFF030D27) : const Color(0xFFECF3FF);
+    final bgBottom = isDark ? const Color(0xFF030D27) : const Color(0xFFECF3FF);
     final fgPrimary = isDark ? Colors.white : const Color(0xFF0F172A);
-    final pillBg = isDark
-        ? Colors.white.withValues(alpha: 0.08)
-        : Colors.white.withValues(alpha: 0.80);
-    final pillBorder = isDark
-        ? Colors.white.withValues(alpha: 0.12)
-        : const Color(0xFFE2E8F0);
 
     final gradient = BoxDecoration(
       gradient: LinearGradient(
@@ -792,40 +811,103 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
       backgroundColor: Colors.transparent,
       extendBodyBehindAppBar: true,
       appBar: AppBar(
-        backgroundColor: pillBg,
+        backgroundColor: Colors.transparent,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         scrolledUnderElevation: 0,
+        flexibleSpace: Container(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: isDark
+                  ? [
+                      const Color(0xFF0B1222).withValues(alpha: 0.96),
+                      const Color(0xFF061845).withValues(alpha: 0.96),
+                    ]
+                  : [
+                      const Color(0xFFEEF4FF).withValues(alpha: 0.97),
+                      const Color(0xFFE0EAFF).withValues(alpha: 0.97),
+                    ],
+            ),
+            border: Border(
+              bottom: BorderSide(
+                color: isDark
+                    ? Colors.white.withValues(alpha: 0.06)
+                    : AppColors.primary.withValues(alpha: 0.10),
+              ),
+            ),
+          ),
+        ),
+        leading: IconButton(
+          icon: Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              color: isDark
+                  ? Colors.white.withValues(alpha: 0.08)
+                  : AppColors.primary.withValues(alpha: 0.09),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(
+              Icons.arrow_back_ios_new_rounded,
+              size: 17,
+              color: isDark ? Colors.white : AppColors.primary,
+            ),
+          ),
+          onPressed: () => Navigator.of(context).pop(),
+        ),
         iconTheme: IconThemeData(color: fgPrimary),
         title: Text(
           'Project Showcase',
-          style: GoogleFonts.plusJakartaSans(
-              fontWeight: FontWeight.w700, color: fgPrimary),
-        ),
-        bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(1),
-          child: Container(height: 1, color: pillBorder),
+          style: GoogleFonts.spaceGrotesk(
+            fontSize: 18,
+            fontWeight: FontWeight.w700,
+            letterSpacing: -0.3,
+            color: fgPrimary,
+          ),
         ),
         actions: [
           IconButton(
             tooltip: 'Report',
-            icon: const Icon(Icons.flag_outlined),
+            icon: Container(
+              width: 34,
+              height: 34,
+              decoration: BoxDecoration(
+                color: isDark
+                    ? Colors.white.withValues(alpha: 0.07)
+                    : AppColors.danger.withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(9),
+              ),
+              child: Icon(Icons.flag_outlined, size: 17,
+                  color: isDark ? Colors.white70 : AppColors.danger),
+            ),
             onPressed: () => _reportPost(post),
           ),
           IconButton(
             tooltip: 'Share',
-            icon: const Icon(Icons.share_rounded),
+            icon: Container(
+              width: 34,
+              height: 34,
+              decoration: BoxDecoration(
+                color: isDark
+                    ? Colors.white.withValues(alpha: 0.07)
+                    : AppColors.primary.withValues(alpha: 0.09),
+                borderRadius: BorderRadius.circular(9),
+              ),
+              child: Icon(Icons.share_rounded, size: 17,
+                  color: isDark ? Colors.white : AppColors.primary),
+            ),
             onPressed: _sharePost,
           ),
+          const SizedBox(width: 4),
         ],
       ),
       body: Stack(
         children: [
           Positioned.fill(child: DecoratedBox(decoration: gradient)),
           const Positioned(
-              top: -60,
-              right: -50,
-              child: _GlowBlob(color: Color(0x332563EB))),
+              top: -60, right: -50, child: _GlowBlob(color: Color(0x332563EB))),
           const Positioned(
               bottom: 200,
               left: -80,
@@ -834,73 +916,73 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen> {
             controller: _scrollCtrl,
             padding: const EdgeInsets.only(bottom: 100),
             children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 20, 16, 4),
-            child: Row(
-              children: [
-                const Icon(Icons.folder_rounded,
-                    size: 16, color: AppColors.primary),
-                const SizedBox(width: 6),
-                Text(
-                  post.category ?? post.type,
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 20, 16, 4),
+                child: Row(
+                  children: [
+                    const Icon(Icons.folder_rounded,
+                        size: 16, color: AppColors.primary),
+                    const SizedBox(width: 6),
+                    Text(
+                      _displaySkillOrTag(post.category ?? post.type),
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.primary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+                child: Text(
+                  post.title,
                   style: GoogleFonts.plusJakartaSans(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.primary,
+                    fontSize: 26,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -0.4,
+                    height: 1.2,
                   ),
                 ),
-              ],
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-            child: Text(
-              post.title,
-              style: GoogleFonts.plusJakartaSans(
-                fontSize: 26,
-                fontWeight: FontWeight.w700,
-                letterSpacing: -0.4,
-                height: 1.2,
               ),
-            ),
-          ),
-          _AuthorSnippet(
-            post: post,
-            isFollowing: _isFollowing,
-            followLoading: _followLoading,
-            canFollow: _currentUserId != post.authorId,
-            onFollow: _toggleFollow,
-            onAuthorTap: () => context.go('/profile/${post.authorId}'),
-          ),
-          const Divider(height: 1),
-          _ProjectDescription(post: post),
-          _ProjectMediaTabs(
-            post: post,
-            onOpenMedia: _openMediaPreview,
-          ),
-          _StatsGrid(post: post),
-          if (post.type == 'opportunity') _OpportunityMeta(post: post),
-          if (post.skillsUsed.isNotEmpty) _SkillsSection(post: post),
-          _CollabSection(
-            post: post,
-            onCollaborate: _requestCollaborate,
-            canCollaborate: _currentUserId != post.authorId,
-          ),
-          if (post.externalLinks.isNotEmpty)
-            _ExternalLinks(links: post.externalLinks),
-          _CommentsSection(
-            comments: _comments,
-            controller: _commentCtrl,
-            isSubmitting: _commentSubmitting,
-            onSubmit: _submitComment,
-            replyingTo: _replyingTo,
-            onReply: (c) => setState(() {
-              _replyingTo = c;
-              _commentCtrl.clear();
-            }),
-            onCancelReply: () => setState(() => _replyingTo = null),
-          ),
-          const SizedBox(height: 100),
+              _AuthorSnippet(
+                post: post,
+                isFollowing: _isFollowing,
+                followLoading: _followLoading,
+                canFollow: _currentUserId != post.authorId,
+                onFollow: _toggleFollow,
+                onAuthorTap: () => context.go('/profile/${post.authorId}'),
+              ),
+              const Divider(height: 1),
+              _ProjectDescription(post: post),
+              _ProjectMediaTabs(
+                post: post,
+                onOpenMedia: _openMediaPreview,
+              ),
+              _StatsGrid(post: post),
+              if (post.type == 'opportunity') _OpportunityMeta(post: post),
+              if (post.skillsUsed.isNotEmpty) _SkillsSection(post: post),
+              _CollabSection(
+                post: post,
+                onCollaborate: _requestCollaborate,
+                canCollaborate: _currentUserId != post.authorId,
+              ),
+              if (post.externalLinks.isNotEmpty)
+                _ExternalLinks(links: post.externalLinks),
+              _CommentsSection(
+                comments: _comments,
+                controller: _commentCtrl,
+                isSubmitting: _commentSubmitting,
+                onSubmit: _submitComment,
+                replyingTo: _replyingTo,
+                onReply: (c) => setState(() {
+                  _replyingTo = c;
+                  _commentCtrl.clear();
+                }),
+                onCancelReply: () => setState(() => _replyingTo = null),
+              ),
+              const SizedBox(height: 100),
             ],
           ),
         ],
@@ -1677,8 +1759,6 @@ bool _isExternalWebVideo(String url) {
       lower.contains('vimeo.com');
 }
 
-
-
 class _AuthorSnippet extends StatelessWidget {
   final PostModel post;
   final bool isFollowing;
@@ -2091,7 +2171,7 @@ class _SkillsSection extends StatelessWidget {
                         borderRadius:
                             BorderRadius.circular(AppDimensions.radiusFull),
                       ),
-                      child: Text(s,
+                      child: Text(_displaySkillOrTag(s),
                           style: GoogleFonts.plusJakartaSans(
                               fontSize: 13,
                               fontWeight: FontWeight.w500,
@@ -2390,9 +2470,8 @@ class _StickyBar extends StatelessWidget {
     final pillBg = isDark
         ? Colors.white.withValues(alpha: 0.08)
         : Colors.white.withValues(alpha: 0.80);
-    final pillBorder = isDark
-        ? Colors.white.withValues(alpha: 0.12)
-        : const Color(0xFFE2E8F0);
+    final pillBorder =
+        isDark ? Colors.white.withValues(alpha: 0.12) : const Color(0xFFE2E8F0);
     final iconButtonBg = AppColors.mustGreen.withValues(alpha: 0.12);
     return SafeArea(
       top: false,
@@ -2478,11 +2557,11 @@ class _StickyBar extends StatelessWidget {
                           style: ElevatedButton.styleFrom(
                             minimumSize: const Size(0, 42),
                             backgroundColor: hasJoined
-                              ? AppColors.mustGreenDark
-                              : AppColors.mustGreen,
+                                ? AppColors.mustGreenDark
+                                : AppColors.mustGreen,
                             foregroundColor: Colors.white,
                             padding: const EdgeInsets.symmetric(
-                              horizontal: 12, vertical: 10),
+                                horizontal: 12, vertical: 10),
                           ),
                         ),
                 ),

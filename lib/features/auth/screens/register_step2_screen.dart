@@ -228,6 +228,8 @@ class _RegisterStep2ScreenState extends State<RegisterStep2Screen> {
 
   @override
   Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return BlocProvider.value(
       value: sl<AuthCubit>(),
       child: Builder(builder: (ctx) {
@@ -237,24 +239,32 @@ class _RegisterStep2ScreenState extends State<RegisterStep2Screen> {
             leading: BackButton(onPressed: () => ctx.pop()),
           ),
           body: Container(
-            decoration: const BoxDecoration(
+            decoration: BoxDecoration(
               gradient: LinearGradient(
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
-                colors: [Color(0xFFF8FBFF), Color(0xFFECF3FF)],
+                colors: isDark
+                    ? [colorScheme.surface, colorScheme.surface]
+                    : [colorScheme.surface, colorScheme.surface],
               ),
             ),
             child: Stack(
               children: [
-                const Positioned(
+                Positioned(
                   top: -80,
                   right: -70,
-                  child: _GlowBlob(size: 220, color: Color(0x332563EB)),
+                  child: _GlowBlob(
+                    size: 220,
+                    color: colorScheme.primary.withValues(alpha: isDark ? 0.18 : 0.20),
+                  ),
                 ),
-                const Positioned(
+                Positioned(
                   bottom: -90,
                   left: -85,
-                  child: _GlowBlob(size: 250, color: Color(0x221152D4)),
+                  child: _GlowBlob(
+                    size: 250,
+                    color: colorScheme.secondary.withValues(alpha: isDark ? 0.13 : 0.14),
+                  ),
                 ),
                 if (_loadingFaculties)
                   const Center(child: CircularProgressIndicator())
@@ -266,122 +276,196 @@ class _RegisterStep2ScreenState extends State<RegisterStep2Screen> {
                 const ProgressStepper(currentStep: 2),
                 Expanded(
                   child: SingleChildScrollView(
-                    padding: const EdgeInsets.all(AppDimensions.spacingMd),
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('University Information',
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 24, fontWeight: FontWeight.w700,
-                            color: AppColors.textPrimaryLight, letterSpacing: -0.3,
-                          )),
-                        const SizedBox(height: 4),
-                        Text('Match your official admission letter exactly.',
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 13, color: AppColors.textSecondaryLight)),
-                        const SizedBox(height: 24),
-
-                        // â”€â”€ Registration number â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-                        StTextField(
-                          label: AppStrings.registrationNumber,
-                          hint: '2023/BSE/164/PS',
-                          controller: _regNumCtrl,
-                          prefixIcon: const Icon(Icons.badge_outlined),
-                          keyboardType: TextInputType.visiblePassword,
-                          inputFormatters: [_regNumberFormatter],
-                          helperText:
-                              'Format: YYYY/FacultyCode/Number/PS or GS (auto-fills year/program)',
-                          validator: (_) => MustValidators.validateRegNumber(_normalizedRegNumber),
-                          onChanged: (_) {
-                            _autoFillFromRegNumber();
-                            if (_crossValidationError != null) _validateCrossFields();
-                          },
+                        // Step hero
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(18),
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: [colorScheme.primary, colorScheme.secondary],
+                            ),
+                            borderRadius:
+                                BorderRadius.circular(AppDimensions.radiusLg),
+                            boxShadow: [
+                              BoxShadow(
+                                color: AppColors.primary.withValues(alpha: 0.26),
+                                blurRadius: 18,
+                                offset: const Offset(0, 6),
+                              ),
+                            ],
+                          ),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 46,
+                                height: 46,
+                                decoration: BoxDecoration(
+                                  color: colorScheme.onPrimary.withValues(alpha: 0.20),
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: Icon(Icons.school_outlined,
+                                    color: colorScheme.onPrimary, size: 24),
+                              ),
+                              const SizedBox(width: 14),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text('University Information',
+                                        style: GoogleFonts.spaceGrotesk(
+                                            fontSize: 18,
+                                            fontWeight: FontWeight.w800,
+                                        color: colorScheme.onPrimary,
+                                            letterSpacing: -0.3)),
+                                    const SizedBox(height: 3),
+                                    Text(
+                                        'Match your official admission letter exactly.',
+                                        style: GoogleFonts.plusJakartaSans(
+                                            fontSize: 12.5,
+                                          color: colorScheme.onPrimary
+                                                .withValues(alpha: 0.80))),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
-                        const SizedBox(height: AppDimensions.spacingMd),
+                        const SizedBox(height: 20),
 
-                        // â”€â”€ Admission year â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-                        StDropdown<String>(
-                          label: AppStrings.admissionYear,
-                          value: _admissionYear,
-                          hint: 'Select Year',
-                          items: _admissionYears.map((y) =>
-                            DropdownMenuItem(value: y, child: Text(y))).toList(),
-                          onChanged: (_) {},
-                          enabled: false,
-                          helperText: 'Auto-filled from your registration number.',
+                        // Fields card
+                        Container(
+                          decoration: BoxDecoration(
+                            color: colorScheme.surface,
+                            borderRadius:
+                                BorderRadius.circular(AppDimensions.radiusLg),
+                            border: Border.all(
+                                color: colorScheme.outline.withValues(alpha: 0.20)),
+                            boxShadow: [
+                              BoxShadow(
+                                color: colorScheme.primary.withValues(alpha: isDark ? 0.14 : 0.08),
+                                blurRadius: 16,
+                                offset: const Offset(0, 4),
+                              ),
+                            ],
+                          ),
+                          padding: const EdgeInsets.all(18),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              StTextField(
+                                label: AppStrings.registrationNumber,
+                                hint: '2023/BSE/164/PS',
+                                controller: _regNumCtrl,
+                                prefixIcon: const Icon(Icons.badge_outlined),
+                                keyboardType: TextInputType.visiblePassword,
+                                inputFormatters: [_regNumberFormatter],
+                                helperText:
+                                    'Format: YYYY/Code/Number/PS or GS — auto-fills year & program',
+                                validator: (_) =>
+                                    MustValidators.validateRegNumber(
+                                        _normalizedRegNumber),
+                                onChanged: (_) {
+                                  _autoFillFromRegNumber();
+                                  if (_crossValidationError != null) {
+                                    _validateCrossFields();
+                                  }
+                                },
+                              ),
+                              const SizedBox(height: AppDimensions.spacingMd),
+                              StDropdown<String>(
+                                label: AppStrings.admissionYear,
+                                value: _admissionYear,
+                                hint: 'Select Year',
+                                items: _admissionYears
+                                    .map((y) =>
+                                        DropdownMenuItem(value: y, child: Text(y)))
+                                    .toList(),
+                                onChanged: (_) {},
+                                enabled: false,
+                                helperText:
+                                    'Auto-filled from your registration number.',
+                              ),
+                              const SizedBox(height: AppDimensions.spacingMd),
+                              StDropdown<String>(
+                                label: AppStrings.faculty,
+                                value: _faculty,
+                                hint: 'Select Faculty',
+                                items: _faculties
+                                    .map((f) => DropdownMenuItem(
+                                        value: f,
+                                        child: Text(f,
+                                            overflow: TextOverflow.ellipsis)))
+                                    .toList(),
+                                onChanged: (_) {},
+                                enabled: false,
+                                helperText:
+                                    'Locked to program in your registration number.',
+                              ),
+                              const SizedBox(height: AppDimensions.spacingMd),
+                              StDropdown<String>(
+                                label: AppStrings.programName,
+                                value: _selectedProgramCode,
+                                hint: _faculty == null
+                                    ? 'Select faculty first'
+                                    : 'Select Program',
+                                items: _programsForSelectedFaculty
+                                    .map((p) => DropdownMenuItem<String>(
+                                          value: p.code,
+                                          child: Text(p.name,
+                                              overflow: TextOverflow.ellipsis),
+                                        ))
+                                    .toList(),
+                                onChanged: (_) {},
+                                enabled: false,
+                                helperText:
+                                    'Locked to program in your registration number.',
+                              ),
+                              const SizedBox(height: AppDimensions.spacingMd),
+                              StDropdown<int>(
+                                label: AppStrings.yearOfStudy,
+                                value: _yearOfStudy,
+                                hint: 'Select Year',
+                                items: List.generate(
+                                    5,
+                                    (i) => DropdownMenuItem(
+                                        value: i + 1,
+                                        child: Text('Year ${i + 1}'))).toList(),
+                                onChanged: (v) =>
+                                    setState(() => _yearOfStudy = v),
+                                validator: (v) =>
+                                    v == null ? 'Select your year of study.' : null,
+                              ),
+                              const SizedBox(height: AppDimensions.spacingMd),
+                              StTextField(
+                                label: 'Institutional Email',
+                                hint: 'username@std.must.ac.ug',
+                                controller: _emailCtrl,
+                                keyboardType: TextInputType.emailAddress,
+                                prefixIcon: const Icon(Icons.verified_outlined,
+                                    color: AppColors.primary),
+                                enabled: false,
+                                helperText:
+                                    'Auto-generated from the registration number.',
+                              ),
+                            ],
+                          ),
                         ),
-                        const SizedBox(height: AppDimensions.spacingMd),
 
-                        // â”€â”€ Faculty â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-                        StDropdown<String>(
-                          label: AppStrings.faculty,
-                          value: _faculty,
-                          hint: 'Select Faculty',
-                          items: _faculties.map((f) =>
-                            DropdownMenuItem(value: f, child: Text(f, overflow: TextOverflow.ellipsis))).toList(),
-                          onChanged: (_) {},
-                          enabled: false,
-                          helperText: 'Locked to the program encoded in your registration number.',
-                        ),
-                        const SizedBox(height: AppDimensions.spacingMd),
-
-                        // â”€â”€ Program â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-                        StDropdown<String>(
-                          label: AppStrings.programName,
-                          value: _selectedProgramCode,
-                          hint: _faculty == null
-                              ? 'Select faculty first'
-                              : 'Select Program',
-                          items: _programsForSelectedFaculty
-                              .map((p) => DropdownMenuItem<String>(
-                                    value: p.code,
-                                    child: Text(
-                                      p.name,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ))
-                              .toList(),
-                          onChanged: (_) {},
-                          enabled: false,
-                          helperText: 'Locked to the program encoded in your registration number.',
-                        ),
-                        const SizedBox(height: AppDimensions.spacingMd),
-
-                        // â”€â”€ Year of study â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-                        StDropdown<int>(
-                          label: AppStrings.yearOfStudy,
-                          value: _yearOfStudy,
-                          hint: 'Select Year',
-                          items: List.generate(5, (i) => DropdownMenuItem(
-                            value: i + 1, child: Text('Year ${i + 1}'))).toList(),
-                          onChanged: (v) => setState(() => _yearOfStudy = v),
-                          validator: (v) => v == null ? 'Select your year of study.' : null,
-                        ),
-                        const SizedBox(height: AppDimensions.spacingMd),
-
-                        // â”€â”€ Institutional email â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-                        StTextField(
-                          label: 'Institutional Email',
-                          hint: 'username@std.must.ac.ug',
-                          controller: _emailCtrl,
-                          keyboardType: TextInputType.emailAddress,
-                          prefixIcon: const Icon(Icons.verified_outlined, color: AppColors.primary),
-                          enabled: false,
-                          helperText: 'Auto-generated from the registration number and cannot be edited.',
-                        ),
-
-                        // â”€â”€ Cross-validation error â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
                         if (_crossValidationError != null) ...[
                           const SizedBox(height: 12),
                           InfoBanner.error(message: _crossValidationError!),
                         ],
-
-                        // â”€â”€ Info note â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-                        const SizedBox(height: 16),
+                        const SizedBox(height: 12),
                         const InfoBanner.warning(
-                          message: 'Ensure all university details match your official admission letter to avoid delays in profile verification.',
+                          message:
+                              'Ensure all university details match your official admission letter to avoid delays in profile verification.',
                         ),
-
                         const SizedBox(height: 100),
                       ],
                     ),
@@ -599,8 +683,8 @@ class _StepFooter extends StatelessWidget {
                     ),
                   ),
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF2E7D32),
-                    foregroundColor: Colors.white,
+                    backgroundColor: Theme.of(context).colorScheme.primary,
+                    foregroundColor: Theme.of(context).colorScheme.onPrimary,
                     shape: RoundedRectangleBorder(
                       borderRadius:
                           BorderRadius.circular(AppDimensions.radiusMd),

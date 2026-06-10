@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -107,6 +108,7 @@ class _FlaggedItem {
   final _Risk risk;
   final _Violation violation;
   final bool isArchived;
+  final bool isDeletionRequest;
   bool isSelected = false;
 
   _FlaggedItem({
@@ -118,6 +120,7 @@ class _FlaggedItem {
     required this.risk,
     required this.violation,
     required this.isArchived,
+    this.isDeletionRequest = false,
   });
 }
 
@@ -166,6 +169,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   String _userSearchQuery = '';
   final Map<String, Future<UserModel>> _userProfileHydrationFutures = {};
   final List<_FlaggedItem> _items = [];
+  final Set<String> _optimisticDeletedUserIds = <String>{};
+  final Set<String> _optimisticDeletedPostIds = <String>{};
 
   @override
   void initState() {
@@ -205,8 +210,10 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
             'remoteUsers=${remoteUsers.length}');
         if (mounted) {
           setState(() {
-            _allUsers = remoteUsers;
-            _totalUsers = remoteUsers.length;
+            _allUsers = remoteUsers
+                .where((user) => !_optimisticDeletedUserIds.contains(user.id))
+                .toList(growable: false);
+            _totalUsers = _allUsers.length;
             _applyUserFilter(_userSearchQuery);
           });
         }
@@ -223,8 +230,13 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
               'getAllUsers(pageSize:500).length=${localUsers.length}');
           if (!mounted) return;
           setState(() {
-            _allUsers = localUsers;
-            _totalUsers = localCount;
+            _allUsers = localUsers
+                .where((user) => !_optimisticDeletedUserIds.contains(user.id))
+                .toList(growable: false);
+            _totalUsers = math.max(
+              0,
+              localCount - _optimisticDeletedUserIds.length,
+            );
             _applyUserFilter(_userSearchQuery);
           });
         });
@@ -326,10 +338,13 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
         _activityLogDao.getActionCountForDays(action: 'report_post', days: 7),
         _activityLogDao.getActiveUserCountSince(days: 7),
         _activityLogDao.getAdvertAnalyticsSummary(days: 30),
+        sl<FirestoreService>().getPendingPostDeletionRequests(limit: 80),
       ]);
 
       final localCountAfterSync = results[0] as int;
-      final allUsers = results[1] as List<UserModel>;
+      final allUsers = (results[1] as List<UserModel>)
+          .where((user) => !_optimisticDeletedUserIds.contains(user.id))
+          .toList(growable: false);
       debugPrint(
         '[AdminDashboard][UserSync] _reloadDashboard: getUserCount()=$localCountAfterSync getAllUsers(pageSize:500).length=${allUsers.length}',
       );
@@ -340,13 +355,16 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
       }
 
       final postStats = results[2] as Map<String, int>;
-      final pendingPosts = results[3] as List<PostModel>;
+      final pendingPosts = (results[3] as List<PostModel>)
+          .where((post) => !_optimisticDeletedPostIds.contains(post.id))
+          .toList(growable: false);
       final flaggedRows = results[4] as List<Map<String, dynamic>>;
       final syncPending = results[5] as int;
       final syncDeadLetters = results[6] as int;
       final weeklyReports = results[7] as int;
       final weeklyActiveUsers = results[8] as int;
       final advertAnalytics = results[9] as Map<String, dynamic>;
+      final deletionRequests = results[10] as List<Map<String, dynamic>>;
 
       final flaggedItems = flaggedRows
           .map((row) {
@@ -376,9 +394,41 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
             );
           })
           .where((item) => item.postId.isNotEmpty)
+          .where((item) => !_optimisticDeletedPostIds.contains(item.postId))
           .toList();
 
-      final reportedUsers = flaggedItems
+      final deletionItems = deletionRequests
+          .map(
+            (row) => _FlaggedItem(
+              postId: row['post_id']?.toString() ?? '',
+              authorId: row['author_id']?.toString() ?? '',
+              title: row['post_title']?.toString() ?? 'Untitled post',
+              reportedBy:
+                  row['requester_name']?.toString().trim().isNotEmpty == true
+                      ? row['requester_name'].toString()
+                      : row['requester_id']?.toString() ??
+                          row['reporter_id']?.toString() ??
+                          'author',
+              reportsCount: 1,
+              risk: _Risk.high,
+              violation: _Violation.other,
+              isArchived: true,
+              isDeletionRequest: true,
+            ),
+          )
+          .where((item) => item.postId.isNotEmpty)
+          .where((item) => !_optimisticDeletedPostIds.contains(item.postId))
+          .toList(growable: false);
+
+      final flaggedByPostId = <String, _FlaggedItem>{
+        for (final item in flaggedItems) item.postId: item,
+      };
+      for (final item in deletionItems.reversed) {
+        flaggedByPostId[item.postId] = item;
+      }
+      final combinedFlaggedItems = flaggedByPostId.values.toList();
+
+      final reportedUsers = combinedFlaggedItems
           .map((item) => item.authorId)
           .where((id) => id.isNotEmpty)
           .toSet()
@@ -389,9 +439,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
         _pendingQueue = pendingPosts;
         _items
           ..clear()
-          ..addAll(flaggedItems);
+          ..addAll(combinedFlaggedItems);
         _pendingReviews = pendingPosts.length;
-        _flaggedPosts = flaggedItems.length;
+        _flaggedPosts = combinedFlaggedItems.length;
         _reportedUsers = reportedUsers;
         _totalPosts = postStats['total'] ?? 0;
         _totalUsers = allUsers.length;
@@ -453,6 +503,41 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     });
   }
 
+  void _removeUserFromVisibleLists(String userId) {
+    if (userId.trim().isEmpty || !mounted) return;
+    setState(() {
+      _optimisticDeletedUserIds.add(userId);
+      _allUsers = _allUsers.where((user) => user.id != userId).toList();
+      _totalUsers = math.max(0, _totalUsers - 1);
+      _applyUserFilter(_userSearchQuery);
+    });
+  }
+
+  void _removePostFromVisibleLists(String postId) {
+    if (postId.trim().isEmpty || !mounted) return;
+    setState(() {
+      _optimisticDeletedPostIds.add(postId);
+      final removedFlagged = _items.any((item) => item.postId == postId);
+      final removedPending = _pendingQueue.any((post) => post.id == postId);
+      _items.removeWhere((item) => item.postId == postId);
+      _pendingQueue = _pendingQueue.where((post) => post.id != postId).toList();
+      if (removedFlagged) {
+        _flaggedPosts = math.max(0, _flaggedPosts - 1);
+      }
+      if (removedPending) {
+        _pendingReviews = math.max(0, _pendingReviews - 1);
+      }
+      if (removedFlagged || removedPending) {
+        _totalPosts = math.max(0, _totalPosts - 1);
+      }
+      _reportedUsers = _items
+          .map((item) => item.authorId)
+          .where((id) => id.isNotEmpty)
+          .toSet()
+          .length;
+    });
+  }
+
   void _applyUserFilter(String query) {
     _userSearchQuery = query.toLowerCase();
     if (_userSearchQuery.isEmpty) {
@@ -492,6 +577,311 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
 
     _userProfileHydrationFutures[user.id] = future;
     return future;
+  }
+
+  Future<void> _enqueueUserUpdate(String userId) async {
+    final updated = await _userDao.getUserById(userId);
+    if (updated == null) return;
+    await _syncQueueDao.enqueue(
+      operation: 'update',
+      entity: 'users',
+      entityId: userId,
+      payload: updated.toMap(),
+    );
+    await _syncService.processPendingSync();
+  }
+
+  Future<void> _suspendUserById(
+    String userId, {
+    String source = 'admin_dashboard',
+  }) async {
+    if (userId.isEmpty) return;
+    await _userDao.suspendUser(userId);
+    await _activityLogDao.logAction(
+      userId: userId,
+      action: 'admin_suspended_user',
+      entityType: 'users',
+      entityId: userId,
+      metadata: {'source': source},
+    );
+    await _enqueueUserUpdate(userId);
+    _userProfileHydrationFutures.remove(userId);
+  }
+
+  Future<void> _banUserById(
+    String userId, {
+    String source = 'admin_dashboard',
+  }) async {
+    if (userId.isEmpty) return;
+    await _userDao.banUser(userId);
+    await _activityLogDao.logAction(
+      userId: userId,
+      action: 'admin_banned_user',
+      entityType: 'users',
+      entityId: userId,
+      metadata: {'source': source},
+    );
+    await _enqueueUserUpdate(userId);
+    _userProfileHydrationFutures.remove(userId);
+  }
+
+  Future<void> _deleteUser(UserModel user) async {
+    final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Delete user?'),
+            content: Text(
+              'Delete ${user.displayName ?? user.email}? Their account will be hidden from admin lists, but audit history is preserved.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                style:
+                    FilledButton.styleFrom(backgroundColor: AppColors.danger),
+                onPressed: () => Navigator.of(ctx).pop(true),
+                child: const Text('Delete'),
+              ),
+            ],
+          ),
+        ) ??
+        false;
+    if (!confirmed) return;
+
+    _removeUserFromVisibleLists(user.id);
+    _userProfileHydrationFutures.remove(user.id);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('User removed. Syncing in background.')),
+      );
+    }
+
+    unawaited(() async {
+      try {
+        await _syncQueueDao.enqueue(
+          operation: 'delete',
+          entity: 'users',
+          entityId: user.id,
+          payload: {'id': user.id},
+        );
+        await _userDao.deleteUser(user.id);
+        await _activityLogDao.logAction(
+          userId: user.id,
+          action: 'admin_deleted_user',
+          entityType: 'users',
+          entityId: user.id,
+          metadata: {'source': 'admin_dashboard'},
+        );
+        await _syncService.processPendingSync();
+      } catch (error) {
+        debugPrint('[AdminDashboard] background user delete failed: $error');
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Delete sync failed: $error')),
+        );
+        await _reloadDashboard(showBlockingLoader: false);
+      }
+    }());
+  }
+
+  Future<List<PostModel>> _loadUserProjects(String userId) async {
+    final posts = await _postDao.getPostsByAuthor(
+      userId,
+      pageSize: 100,
+      includeArchived: true,
+    );
+    return posts
+        .where((post) => post.type.trim().toLowerCase() == 'project')
+        .toList(growable: false);
+  }
+
+  Future<bool> _confirmProjectDelete(String title) async {
+    return await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Permanently delete project?'),
+            content: Text(
+              'This will delete "$title" and related comments, views, ratings, applications, requests, reports, and analytics records from Firestore.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                style:
+                    FilledButton.styleFrom(backgroundColor: AppColors.danger),
+                onPressed: () => Navigator.of(ctx).pop(true),
+                child: const Text('Delete permanently'),
+              ),
+            ],
+          ),
+        ) ??
+        false;
+  }
+
+  Future<bool> _deleteProjectPermanently(PostModel post) async {
+    final confirmed = await _confirmProjectDelete(post.title);
+    if (!confirmed) return false;
+
+    _removePostFromVisibleLists(post.id);
+    await _postDao.deletePost(post.id);
+    await _syncQueueDao.enqueue(
+      operation: 'delete',
+      entity: 'posts',
+      entityId: post.id,
+      payload: {'id': post.id},
+    );
+    if (!mounted) return true;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Project removed. Server cleanup is running.'),
+      ),
+    );
+    unawaited(_deletePostCascadeInBackground(post.id));
+    return true;
+  }
+
+  Future<void> _deletePostCascadeInBackground(String postId) async {
+    try {
+      await _firestoreService.deletePostCascade(postId);
+      unawaited(_syncService.processPendingSync());
+    } catch (error) {
+      debugPrint('[AdminDashboard] background post cascade delete failed: '
+          '$postId $error');
+      unawaited(_syncService.processPendingSync());
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Post removed locally. Remote cleanup will continue through sync.',
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _showUserProjects(UserModel user) async {
+    var projectsFuture = _loadUserProjects(user.id);
+    final title = _bestUserLabel(
+      displayName: user.displayName,
+      email: user.email,
+      userId: user.id,
+    );
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheetContext) {
+        return StatefulBuilder(
+          builder: (context, setSheetState) {
+            return SafeArea(
+              child: SizedBox(
+                height: MediaQuery.of(context).size.height * 0.78,
+                child: Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 14, 8, 8),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              '$title projects',
+                              style: GoogleFonts.plusJakartaSans(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: 'Close',
+                            onPressed: () => Navigator.of(sheetContext).pop(),
+                            icon: const Icon(Icons.close_rounded),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const Divider(height: 1),
+                    Expanded(
+                      child: FutureBuilder<List<PostModel>>(
+                        future: projectsFuture,
+                        builder: (context, snapshot) {
+                          if (snapshot.connectionState ==
+                              ConnectionState.waiting) {
+                            return const Center(
+                              child: CircularProgressIndicator(),
+                            );
+                          }
+                          final projects = snapshot.data ?? const <PostModel>[];
+                          if (projects.isEmpty) {
+                            return Center(
+                              child: Text(
+                                'No projects found for this user.',
+                                style: GoogleFonts.plusJakartaSans(
+                                  color: AppColors.textSecondary(context),
+                                ),
+                              ),
+                            );
+                          }
+                          return ListView.separated(
+                            padding: const EdgeInsets.all(12),
+                            itemCount: projects.length,
+                            separatorBuilder: (_, __) =>
+                                const SizedBox(height: 8),
+                            itemBuilder: (context, index) {
+                              final project = projects[index];
+                              return ListTile(
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(
+                                    AppDimensions.radiusMd,
+                                  ),
+                                  side: BorderSide(
+                                    color: AppColors.border(context),
+                                  ),
+                                ),
+                                title: Text(
+                                  project.title,
+                                  style: GoogleFonts.plusJakartaSans(
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                subtitle: Text(
+                                  '${project.moderationStatus.name} · ${project.createdAt.toLocal()}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                trailing: IconButton(
+                                  tooltip: 'Delete project',
+                                  icon:
+                                      const Icon(Icons.delete_outline_rounded),
+                                  color: AppColors.danger,
+                                  onPressed: () async {
+                                    final deleted =
+                                        await _deleteProjectPermanently(
+                                            project);
+                                    if (!deleted || !context.mounted) return;
+                                    setSheetState(() {
+                                      projectsFuture =
+                                          _loadUserProjects(user.id);
+                                    });
+                                  },
+                                ),
+                              );
+                            },
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
   }
 
   Future<void> _approveSelected() async {
@@ -622,17 +1012,70 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     await _reloadDashboard();
   }
 
-  Future<void> _suspendAuthor(_FlaggedItem item) async {
-    if (item.authorId.isEmpty) return;
-    await _userDao.suspendUser(item.authorId);
-    await _activityLogDao.logAction(
-      userId: item.authorId,
-      action: 'admin_suspended_user',
-      entityType: 'users',
-      entityId: item.authorId,
-      metadata: {'source': 'admin_dashboard_flags'},
+  Future<void> _deleteFlaggedPostCascade(_FlaggedItem item) async {
+    final post = await _postDao.getPostById(item.postId);
+    if (post != null) {
+      await _deleteProjectPermanently(post);
+      return;
+    }
+
+    final confirmed = await _confirmProjectDelete(item.title);
+    if (!confirmed) return;
+    _removePostFromVisibleLists(item.postId);
+    await _postDao.deletePost(item.postId);
+    await _syncQueueDao.enqueue(
+      operation: 'delete',
+      entity: 'posts',
+      entityId: item.postId,
+      payload: {'id': item.postId},
     );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Project removed. Server cleanup is running.'),
+      ),
+    );
+    unawaited(_deletePostCascadeInBackground(item.postId));
+  }
+
+  Future<void> _suspendAuthor(_FlaggedItem item) async {
+    await _suspendUserById(item.authorId, source: 'admin_dashboard_flags');
     await _reloadDashboard();
+    if (!mounted || item.authorId.isEmpty) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Suspended user ${item.authorId}')),
+    );
+  }
+
+  Future<void> _banAuthor(_FlaggedItem item) async {
+    await _banUserById(item.authorId, source: 'admin_dashboard_flags');
+    await _reloadDashboard();
+    if (!mounted || item.authorId.isEmpty) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Banned user ${item.authorId}')),
+    );
+  }
+
+  Future<void> _banSelectedAuthors() async {
+    final authorIds = _selected
+        .map((item) => item.authorId)
+        .where((id) => id.isNotEmpty)
+        .toSet()
+        .toList(growable: false);
+    if (authorIds.isEmpty) return;
+
+    for (final authorId in authorIds) {
+      await _banUserById(authorId, source: 'admin_dashboard_bulk_flags');
+    }
+
+    await _reloadDashboard();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+            'Banned ${authorIds.length} user${authorIds.length == 1 ? '' : 's'}'),
+      ),
+    );
   }
 
   Future<void> _warnAuthor(_FlaggedItem item) async {
@@ -1263,9 +1706,11 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                     email: hydratedUser.email,
                     userId: hydratedUser.id,
                   );
-                  final initials =
-                      displayName.isNotEmpty ? displayName[0].toUpperCase() : '?';
-                  final hasPhoto = (hydratedUser.photoUrl ?? '').trim().isNotEmpty;
+                  final initials = displayName.isNotEmpty
+                      ? displayName[0].toUpperCase()
+                      : '?';
+                  final hasPhoto =
+                      (hydratedUser.photoUrl ?? '').trim().isNotEmpty;
                   final faculty = (profile?.faculty ?? '').trim();
                   final programme = (profile?.programName ?? '').trim();
                   final department = (profile?.department ?? '').trim();
@@ -1291,13 +1736,14 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                           ),
                         );
                       },
-                      contentPadding:
-                          const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 8),
                       leading: CircleAvatar(
                         radius: 22,
                         backgroundColor: AppColors.primaryTint10,
-                        backgroundImage:
-                            hasPhoto ? NetworkImage(hydratedUser.photoUrl!) : null,
+                        backgroundImage: hasPhoto
+                            ? NetworkImage(hydratedUser.photoUrl!)
+                            : null,
                         child: hasPhoto
                             ? null
                             : Text(
@@ -1399,8 +1845,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                                     padding: const EdgeInsets.symmetric(
                                         horizontal: 8, vertical: 2),
                                     decoration: BoxDecoration(
-                                      color:
-                                          AppColors.danger.withValues(alpha: 0.14),
+                                      color: AppColors.danger
+                                          .withValues(alpha: 0.14),
                                       borderRadius: BorderRadius.circular(999),
                                     ),
                                     child: Text(
@@ -1422,25 +1868,40 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                         icon: const Icon(Icons.more_vert_rounded),
                         onSelected: (value) async {
                           switch (value) {
+                            case 'projects':
+                              await _showUserProjects(hydratedUser);
+                              break;
                             case 'edit':
                               await context.push(
                                 '${RouteNames.editProfile}?userId=${Uri.encodeComponent(hydratedUser.id)}',
                               );
                               break;
                             case 'suspend':
-                              await _userDao.suspendUser(hydratedUser.id);
+                              await _suspendUserById(
+                                hydratedUser.id,
+                                source: 'admin_dashboard_users',
+                              );
                               break;
                             case 'ban':
-                              await _userDao.banUser(hydratedUser.id);
+                              await _banUserById(
+                                hydratedUser.id,
+                                source: 'admin_dashboard_users',
+                              );
                               break;
                             case 'delete':
-                              await _userDao.deleteUser(hydratedUser.id);
+                              await _deleteUser(hydratedUser);
                               break;
                           }
                           _userProfileHydrationFutures.remove(hydratedUser.id);
-                          await _reloadDashboard();
+                          if (value != 'projects' && value != 'delete') {
+                            await _reloadDashboard();
+                          }
                         },
                         itemBuilder: (_) => [
+                          const PopupMenuItem<String>(
+                            value: 'projects',
+                            child: Text('View projects'),
+                          ),
                           const PopupMenuItem<String>(
                             value: 'edit',
                             child: Text('Edit'),
@@ -1703,18 +2164,21 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                   iconColor: AppColors.warning,
                   value: _pendingReviews.toString(),
                   label: 'Pending Reviews',
+                  onTap: () => _setSelectedTab(1),
                 ),
                 _SummaryCard(
                   icon: Icons.flag_rounded,
                   iconColor: AppColors.danger,
                   value: _flaggedPosts.toString(),
                   label: 'Flagged Posts',
+                  onTap: () => _setSelectedTab(1),
                 ),
                 _SummaryCard(
                   icon: Icons.person_off_rounded,
                   iconColor: AppColors.primary,
                   value: _reportedUsers.toString(),
                   label: 'Reported Users',
+                  onTap: () => _setSelectedTab(2),
                 ),
               ]),
               const SizedBox(height: 18),
@@ -1734,8 +2198,10 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
             item: item,
             onSelect: () => _toggleSelect(item.postId),
             onReview: () => _archiveFlaggedPost(item),
+            onDelete: () => _deleteFlaggedPostCascade(item),
             onWarn: () => _warnAuthor(item),
             onSuspend: () => _suspendAuthor(item),
+            onBan: () => _banAuthor(item),
           ),
         ),
       ],
@@ -1759,6 +2225,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
         foregroundColor: AppColors.textPrimary(context),
         surfaceTintColor: Colors.transparent,
         elevation: 0,
+        // ── Hamburger (left) ─────────────────────────────────────────────
         leading: isWide
             ? IconButton(
                 tooltip: _isSidebarVisible ? 'Hide sidebar' : 'Show sidebar',
@@ -1768,14 +2235,13 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                       : Icons.menu_rounded,
                   color: AppColors.primary,
                 ),
-                onPressed: () {
-                  setState(() => _isSidebarVisible = !_isSidebarVisible);
-                },
+                onPressed: () =>
+                    setState(() => _isSidebarVisible = !_isSidebarVisible),
               )
             : Builder(
-                builder: (context) => IconButton(
+                builder: (ctx) => IconButton(
                   icon: const Icon(Icons.menu_rounded),
-                  onPressed: () => Scaffold.of(context).openDrawer(),
+                  onPressed: () => Scaffold.of(ctx).openDrawer(),
                 ),
               ),
         title: Text(
@@ -1786,7 +2252,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
           ),
         ),
         actions: [
-          // ── Notification bell ───────────────────────────────────────────
+          // ── Bell ────────────────────────────────────────────────────────
           Stack(
             alignment: Alignment.center,
             children: [
@@ -1823,15 +2289,14 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                 ),
             ],
           ),
+          const SizedBox(width: 4),
+          // ── Refresh ──────────────────────────────────────────────────────
           IconButton(
+            tooltip: 'Refresh',
             icon: const Icon(Icons.refresh_rounded),
             onPressed: _reloadDashboard,
           ),
-          IconButton(
-            tooltip: 'Log out',
-            icon: const Icon(Icons.logout_rounded),
-            onPressed: _logoutAdmin,
-          ),
+          const SizedBox(width: 10),
         ],
       ),
       body: Row(
@@ -1857,7 +2322,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                 count: _selected.length,
                 onApprove: () => _approveSelected(),
                 onReject: () => _rejectSelected(),
-                onBan: () {},
+                onBan: () => _banSelectedAuthors(),
                 onDeselect: () {
                   setState(() {
                     for (final item in _items) {
@@ -1924,44 +2389,110 @@ class _SummaryCard extends StatelessWidget {
   final Color iconColor;
   final String value;
   final String label;
+  final VoidCallback? onTap;
 
   const _SummaryCard({
     required this.icon,
     required this.iconColor,
     required this.value,
     required this.label,
+    this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: Theme.of(context).cardColor,
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final tappable = onTap != null;
+
+    return MouseRegion(
+      cursor: tappable ? SystemMouseCursors.click : SystemMouseCursors.basic,
+      child: Material(
+        color: Colors.transparent,
         borderRadius: BorderRadius.circular(AppDimensions.radiusMd),
-        border: Border.all(color: AppColors.borderLight),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, color: iconColor, size: 24),
-          const SizedBox(height: 8),
-          Text(
-            value,
-            style: GoogleFonts.plusJakartaSans(
-              fontSize: 22,
-              fontWeight: FontWeight.w700,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(AppDimensions.radiusMd),
+          child: Ink(
+            decoration: BoxDecoration(
+              color: Theme.of(context).cardColor,
+              borderRadius: BorderRadius.circular(AppDimensions.radiusMd),
+              border: Border.all(
+                color: tappable
+                    ? iconColor.withValues(alpha: 0.30)
+                    : AppColors.borderLight,
+              ),
+              boxShadow: tappable && !isDark
+                  ? [
+                      BoxShadow(
+                        color: iconColor.withValues(alpha: 0.08),
+                        blurRadius: 10,
+                        offset: const Offset(0, 3),
+                      ),
+                    ]
+                  : null,
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(7),
+                        decoration: BoxDecoration(
+                          color: iconColor.withValues(alpha: 0.10),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Icon(icon, color: iconColor, size: 18),
+                      ),
+                      const Spacer(),
+                      if (tappable)
+                        Icon(
+                          Icons.arrow_forward_ios_rounded,
+                          size: 11,
+                          color: iconColor.withValues(alpha: 0.55),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    value,
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 22,
+                      fontWeight: FontWeight.w800,
+                      color: isDark
+                          ? AppColors.textPrimaryDark
+                          : AppColors.textPrimaryLight,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    label,
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 11,
+                      color: isDark
+                          ? AppColors.textSecondaryDark
+                          : AppColors.textSecondaryLight,
+                    ),
+                  ),
+                  if (tappable) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      'View all →',
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w700,
+                        color: iconColor,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
             ),
           ),
-          const SizedBox(height: 2),
-          Text(
-            label,
-            style: GoogleFonts.plusJakartaSans(
-              fontSize: 11,
-              color: AppColors.textSecondaryLight,
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -1971,15 +2502,19 @@ class _FlaggedCard extends StatelessWidget {
   final _FlaggedItem item;
   final VoidCallback onSelect;
   final VoidCallback onReview;
+  final VoidCallback onDelete;
   final VoidCallback onWarn;
   final VoidCallback onSuspend;
+  final VoidCallback onBan;
 
   const _FlaggedCard({
     required this.item,
     required this.onSelect,
     required this.onReview,
+    required this.onDelete,
     required this.onWarn,
     required this.onSuspend,
+    required this.onBan,
   });
 
   @override
@@ -2001,6 +2536,11 @@ class _FlaggedCard extends StatelessWidget {
           AppColors.textSecondaryLight
         ),
     };
+
+    final sourceLabel = item.isDeletionRequest ? 'Requested by' : 'Reported by';
+    final countLabel = item.isDeletionRequest
+        ? 'Author asked admin to permanently delete this project'
+        : '${item.reportsCount} report${item.reportsCount == 1 ? '' : 's'}';
 
     final (violIcon, violLabel) = switch (item.violation) {
       _Violation.inappropriate => (
@@ -2049,7 +2589,7 @@ class _FlaggedCard extends StatelessWidget {
                       ),
                       const SizedBox(height: 3),
                       Text(
-                        'Reported by: ${item.reportedBy}',
+                        '$sourceLabel: ${item.reportedBy}',
                         style: GoogleFonts.plusJakartaSans(
                           fontSize: 11,
                           color: AppColors.textSecondaryLight,
@@ -2057,7 +2597,7 @@ class _FlaggedCard extends StatelessWidget {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        '${item.reportsCount} report${item.reportsCount == 1 ? '' : 's'}',
+                        countLabel,
                         style: GoogleFonts.plusJakartaSans(
                           fontSize: 11,
                           color: AppColors.warning,
@@ -2067,41 +2607,78 @@ class _FlaggedCard extends StatelessWidget {
                     ],
                   ),
                 ),
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: riskBg,
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                  child: Text(
-                    riskLabel,
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 9,
-                      fontWeight: FontWeight.w800,
-                      color: riskFg,
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: riskBg,
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: Text(
+                      riskLabel,
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 9,
+                        fontWeight: FontWeight.w800,
+                        color: riskFg,
+                      ),
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ),
                 ),
               ],
             ),
             const SizedBox(height: 10),
-            Row(
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(violIcon, size: 16, color: AppColors.textSecondaryLight),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    violLabel,
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 12,
+                Row(
+                  children: [
+                    Icon(
+                      violIcon,
+                      size: 16,
                       color: AppColors.textSecondaryLight,
                     ),
-                  ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        violLabel,
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 12,
+                          color: AppColors.textSecondaryLight,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-                TextButton(onPressed: onReview, child: const Text('Hide')),
-                TextButton(onPressed: onWarn, child: const Text('Warn')),
-                TextButton(onPressed: onSuspend, child: const Text('Suspend')),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 4,
+                  runSpacing: 4,
+                  children: [
+                    TextButton(onPressed: onReview, child: const Text('Hide')),
+                    TextButton(
+                      onPressed: onDelete,
+                      style: TextButton.styleFrom(
+                        foregroundColor: AppColors.danger,
+                      ),
+                      child: const Text('Delete'),
+                    ),
+                    TextButton(onPressed: onWarn, child: const Text('Warn')),
+                    TextButton(
+                      onPressed: onSuspend,
+                      child: const Text('Suspend'),
+                    ),
+                    TextButton(
+                      onPressed: onBan,
+                      style: TextButton.styleFrom(
+                        foregroundColor: AppColors.danger,
+                      ),
+                      child: const Text('Ban'),
+                    ),
+                  ],
+                ),
               ],
             ),
           ],
@@ -3429,11 +4006,14 @@ class _AlgoStatCard extends StatelessWidget {
                 ),
               ),
               const Spacer(),
-              Text(
-                '${stat.total} shown · ${stat.interacted} clicked',
-                style: GoogleFonts.plusJakartaSans(
-                  fontSize: 11,
-                  color: AppColors.textSecondaryLight,
+              Flexible(
+                child: Text(
+                  '${stat.total} shown · ${stat.interacted} clicked',
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 11,
+                    color: AppColors.textSecondaryLight,
+                  ),
                 ),
               ),
               const SizedBox(width: 8),

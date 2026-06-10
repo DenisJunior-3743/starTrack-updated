@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -545,21 +546,29 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     }
 
     final requestId = ++_audioPlaybackRequestId;
-    try {
-      final isSameMessage = _activeAudioMessageId == message.id;
-      if (isSameMessage && _audioPlayer.playing) {
-        await _audioPlayer.pause();
-        if (!mounted || requestId != _audioPlaybackRequestId) {
-          return;
-        }
-        setState(() {
-          _playingMessageId = null;
-        });
-        return;
-      }
 
+    // Synchronously update UI before any async work so the first tap
+    // gives immediate visual feedback and rapid double-taps are safe.
+    final isSameMessage = _activeAudioMessageId == message.id;
+    if (isSameMessage && _audioPlayer.playing) {
+      setState(() {
+        _playingMessageId = null;
+      });
+      await _audioPlayer.pause();
+      return;
+    }
+    if (!isSameMessage) {
+      setState(() {
+        _playingMessageId = null;
+        _activeAudioMessageId = null;
+      });
+    }
+
+    try {
       if (!isSameMessage) {
         await _audioPlayer.stop();
+        if (!mounted || requestId != _audioPlaybackRequestId) return;
+
         if (!_isRemotePath(source)) {
           final localFile = File(source);
           if (!await localFile.exists()) {
@@ -572,25 +581,22 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
         }
         await _audioPlayer.setSpeed(_playbackSpeed);
 
-        if (!mounted || requestId != _audioPlaybackRequestId) {
-          return;
-        }
+        if (!mounted || requestId != _audioPlaybackRequestId) return;
         setState(() {
           _activeAudioMessageId = message.id;
           _playbackPosition = Duration.zero;
           _playbackDuration = _audioPlayer.duration ?? Duration.zero;
         });
       } else {
-        final value = _audioPlayer.playerState;
         final durationMs = _playbackDuration.inMilliseconds;
         final restartThresholdMs = math.max(0, durationMs - 120);
         final isNearEnd = durationMs > 0 &&
             _playbackPosition.inMilliseconds >= restartThresholdMs;
-        if (value.processingState == ProcessingState.completed || isNearEnd) {
+        if (_audioPlayer.playerState.processingState ==
+                ProcessingState.completed ||
+            isNearEnd) {
           await _audioPlayer.seek(Duration.zero);
-          if (!mounted || requestId != _audioPlaybackRequestId) {
-            return;
-          }
+          if (!mounted || requestId != _audioPlaybackRequestId) return;
           setState(() {
             _playbackPosition = Duration.zero;
           });
@@ -598,20 +604,14 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
       }
 
       await _audioPlayer.play();
-      if (!mounted || requestId != _audioPlaybackRequestId) {
-        return;
-      }
+      if (!mounted || requestId != _audioPlaybackRequestId) return;
       setState(() {
         _playingMessageId = message.id;
       });
     } catch (error) {
-      if (!mounted || requestId != _audioPlaybackRequestId) {
-        return;
-      }
+      if (!mounted || requestId != _audioPlaybackRequestId) return;
       setState(() {
-        if (_activeAudioMessageId == message.id) {
-          _activeAudioMessageId = null;
-        }
+        if (_activeAudioMessageId == message.id) _activeAudioMessageId = null;
         _playingMessageId = null;
       });
       _showInfo('Could not play this voice note.');
@@ -779,123 +779,51 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     );
   }
 
-  Future<void> _showPeerProfileSheet({
+  Future<void> _showPeerProfileMenu({
     required String peerId,
-    required String peerName,
-    required String? peerPhotoUrl,
-    required bool isPeerLecturer,
+    required Offset anchor,
   }) async {
-    await showModalBottomSheet<void>(
+    final overlay = Overlay.of(context).context.findRenderObject();
+    if (overlay is! RenderBox) return;
+
+    final selected = await showMenu<String>(
       context: context,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      position: RelativeRect.fromRect(
+        Rect.fromLTWH(anchor.dx, anchor.dy, 1, 1),
+        Offset.zero & overlay.size,
       ),
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 40,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: AppColors.borderLight,
-                  borderRadius: BorderRadius.circular(99),
-                ),
-              ),
-              const SizedBox(height: 14),
-              CircleAvatar(
-                radius: 34,
-                backgroundColor: AppColors.primaryTint10,
-                backgroundImage:
-                    peerPhotoUrl != null ? NetworkImage(peerPhotoUrl) : null,
-                child: peerPhotoUrl == null
-                    ? Text(
-                        peerName.isNotEmpty ? peerName[0].toUpperCase() : '?',
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 26,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.primary,
-                        ),
-                      )
-                    : null,
-              ),
-              const SizedBox(height: 12),
-              Text(
-                peerName,
-                textAlign: TextAlign.center,
-                style: GoogleFonts.plusJakartaSans(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                _peerStatusText ?? 'Offline',
-                style: GoogleFonts.plusJakartaSans(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: _peerActiveRecently
-                      ? AppColors.primary
-                      : AppColors.textSecondaryLight,
-                ),
-              ),
-              if (isPeerLecturer) ...[
-                const SizedBox(height: 8),
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: AppColors.roleLecturer.withValues(alpha: 0.12),
-                    borderRadius:
-                        BorderRadius.circular(AppDimensions.radiusFull),
-                  ),
-                  child: Text(
-                    'Lecturer',
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.roleLecturer,
-                    ),
-                  ),
-                ),
-              ],
-              const SizedBox(height: 18),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: () {
-                        Navigator.of(ctx).pop();
-                        final portfolioPath = Routes.authorPortfolio
-                            .replaceFirst(':userId', peerId);
-                        context.push(portfolioPath);
-                      },
-                      icon: const Icon(Icons.work_outline_rounded),
-                      label: const Text('View Portfolio'),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: FilledButton.icon(
-                      onPressed: () {
-                        Navigator.of(ctx).pop();
-                        final profilePath =
-                            Routes.profile.replaceFirst(':userId', peerId);
-                        context.push(profilePath);
-                      },
-                      icon: const Icon(Icons.person_outline_rounded),
-                      label: const Text('View Profile'),
-                    ),
-                  ),
-                ],
-              ),
-            ],
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+      ),
+      items: [
+        PopupMenuItem<String>(
+          value: 'profile',
+          child: Text(
+            'View profile',
+            style: GoogleFonts.plusJakartaSans(
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+            ),
           ),
         ),
-      ),
+        PopupMenuItem<String>(
+          value: 'portfolio',
+          child: Text(
+            'View portfolio',
+            style: GoogleFonts.plusJakartaSans(
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+      ],
     );
+
+    if (!mounted || selected == null) return;
+    final path = selected == 'profile'
+        ? RouteNames.profile.replaceFirst(':userId', peerId)
+        : RouteNames.authorPortfolio.replaceFirst(':userId', peerId);
+    context.push(path);
   }
 
   void _showInfo(String message) {
@@ -904,10 +832,6 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     }
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text(message)));
-  }
-
-  void _showNotImplemented(String featureName) {
-    _showInfo('$featureName is not implemented yet.');
   }
 
   Future<void> _sendMessage() async {
@@ -947,13 +871,41 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     return Scaffold(
       extendBodyBehindAppBar: true,
       appBar: AppBar(
-        backgroundColor: isDark
-            ? const Color(0xFF0B1222).withValues(alpha: 0.92)
-            : const Color(0xFFF8FBFF).withValues(alpha: 0.92),
+        backgroundColor: Colors.transparent,
         elevation: 0,
         scrolledUnderElevation: 0,
         surfaceTintColor: Colors.transparent,
         titleSpacing: 0,
+        flexibleSpace: ClipRect(
+          child: BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+            child: Container(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: isDark
+                      ? [
+                          const Color(0xFF0B1222).withValues(alpha: 0.90),
+                          const Color(0xFF0F1B33).withValues(alpha: 0.84),
+                        ]
+                      : [
+                          const Color(0xFFEEF4FF).withValues(alpha: 0.94),
+                          const Color(0xFFF8FBFF).withValues(alpha: 0.88),
+                        ],
+                ),
+                border: Border(
+                  bottom: BorderSide(
+                    color: isDark
+                        ? const Color(0xFF1E2D4A).withValues(alpha: 0.5)
+                        : const Color(0xFFDDE6F5).withValues(alpha: 0.7),
+                    width: 0.5,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back_rounded, color: AppColors.primary),
           onPressed: () => context.pop(),
@@ -971,24 +923,15 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
                 isPeerLecturer: state.isPeerLecturer,
                 statusText: _peerStatusText ?? 'Offline',
                 isActiveRecently: _peerActiveRecently,
-                onTap: () => _showPeerProfileSheet(
+                onAvatarTap: (anchor) => _showPeerProfileMenu(
                   peerId: state.peerId,
-                  peerName: state.peerName,
-                  peerPhotoUrl: state.peerPhotoUrl,
-                  isPeerLecturer: state.isPeerLecturer,
+                  anchor: anchor,
                 ),
               );
             }
             return const _ChatHeader(peerName: 'Conversation');
           },
         ),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.more_vert_rounded),
-            onPressed: () => _showNotImplemented('Conversation menu'),
-            tooltip: 'More',
-          ),
-        ],
       ),
       body: Container(
         decoration: BoxDecoration(
@@ -1046,7 +989,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
                   return const SizedBox.shrink();
                 }
 
-                final currentUserId = context.read<MessageCubit>().currentUserId;
+                final currentUserId =
+                    context.read<MessageCubit>().currentUserId;
                 final messages = state.messages;
                 final safeTopPad =
                     MediaQuery.of(context).padding.top + kToolbarHeight + 4;
@@ -1083,6 +1027,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
                                     );
 
                                 return Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
                                   children: [
                                     if (showDate)
                                       _DateDivider(
@@ -1218,7 +1164,7 @@ class _ChatHeader extends StatelessWidget {
   final bool isPeerLecturer;
   final String statusText;
   final bool isActiveRecently;
-  final VoidCallback? onTap;
+  final ValueChanged<Offset>? onAvatarTap;
 
   const _ChatHeader({
     required this.peerName,
@@ -1226,112 +1172,139 @@ class _ChatHeader extends StatelessWidget {
     this.isPeerLecturer = false,
     this.statusText = 'Offline',
     this.isActiveRecently = false,
-    this.onTap,
+    this.onAvatarTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(12),
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 2, horizontal: 2),
-        child: Row(
-          children: [
-            Stack(
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2, horizontal: 2),
+      child: Row(
+        children: [
+          _HeaderAvatar(
+            peerName: peerName,
+            peerPhotoUrl: peerPhotoUrl,
+            isActiveRecently: isActiveRecently,
+            onTap: onAvatarTap,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
               children: [
-                CircleAvatar(
-                  radius: 20,
-                  backgroundColor: AppColors.primaryTint10,
-                  backgroundImage:
-                      peerPhotoUrl != null ? NetworkImage(peerPhotoUrl!) : null,
-                  child: peerPhotoUrl == null
-                      ? Text(
-                          peerName.isNotEmpty
-                              ? peerName[0].toUpperCase()
-                              : '?',
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.primary,
-                          ),
-                        )
-                      : null,
-                ),
-                Positioned(
-                  bottom: 0,
-                  right: 0,
-                  child: Container(
-                    width: 10,
-                    height: 10,
-                    decoration: BoxDecoration(
-                      color: isActiveRecently
-                          ? AppColors.success
-                          : AppColors.textSecondaryLight,
-                      shape: BoxShape.circle,
-                      border: Border.all(color: Colors.white, width: 1.5),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        peerName.split(' ').take(2).join(' '),
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: Theme.of(context).appBarTheme.foregroundColor,
+                        ),
+                      ),
                     ),
+                    if (isPeerLecturer) ...[
+                      const SizedBox(width: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppColors.roleLecturer.withValues(alpha: 0.12),
+                          borderRadius:
+                              BorderRadius.circular(AppDimensions.radiusFull),
+                        ),
+                        child: Text(
+                          'Lecturer',
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 9,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.roleLecturer,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                Text(
+                  statusText,
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: isActiveRecently
+                        ? AppColors.primary
+                        : AppColors.textSecondaryLight,
                   ),
                 ),
               ],
             ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Flexible(
-                        child: Text(
-                          peerName,
-                          overflow: TextOverflow.ellipsis,
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w700,
-                            color:
-                                Theme.of(context).appBarTheme.foregroundColor,
-                          ),
-                        ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _HeaderAvatar extends StatelessWidget {
+  const _HeaderAvatar({
+    required this.peerName,
+    required this.peerPhotoUrl,
+    required this.isActiveRecently,
+    required this.onTap,
+  });
+
+  final String peerName;
+  final String? peerPhotoUrl;
+  final bool isActiveRecently;
+  final ValueChanged<Offset>? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      customBorder: const CircleBorder(),
+      onTapDown: onTap == null
+          ? null
+          : (details) => onTap!(
+                details.globalPosition + const Offset(0, 8),
+              ),
+      child: Padding(
+        padding: const EdgeInsets.all(2),
+        child: Stack(
+          children: [
+            CircleAvatar(
+              radius: 20,
+              backgroundColor: AppColors.primaryTint10,
+              backgroundImage:
+                  peerPhotoUrl != null ? NetworkImage(peerPhotoUrl!) : null,
+              child: peerPhotoUrl == null
+                  ? Text(
+                      peerName.isNotEmpty ? peerName[0].toUpperCase() : '?',
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.primary,
                       ),
-                      if (isPeerLecturer) ...[
-                        const SizedBox(width: 6),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 6,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color:
-                                AppColors.roleLecturer.withValues(alpha: 0.12),
-                            borderRadius:
-                                BorderRadius.circular(AppDimensions.radiusFull),
-                          ),
-                          child: Text(
-                            'Lecturer',
-                            style: GoogleFonts.plusJakartaSans(
-                              fontSize: 9,
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.roleLecturer,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                  Text(
-                    statusText,
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: isActiveRecently
-                          ? AppColors.primary
-                          : AppColors.textSecondaryLight,
-                    ),
-                  ),
-                ],
+                    )
+                  : null,
+            ),
+            Positioned(
+              bottom: 0,
+              right: 0,
+              child: Container(
+                width: 10,
+                height: 10,
+                decoration: BoxDecoration(
+                  color: isActiveRecently
+                      ? AppColors.success
+                      : AppColors.textSecondaryLight,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: Colors.white, width: 1.5),
+                ),
               ),
             ),
           ],
@@ -1415,105 +1388,106 @@ class _MessageBubble extends StatelessWidget {
     Widget bubbleChild;
     if (isAudio) {
       bubbleChild = Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          InkWell(
+            onTap: onAudioTap,
+            borderRadius: BorderRadius.circular(16),
+            child: Row(
+              mainAxisSize: MainAxisSize.max,
+              children: [
+                Container(
+                  width: 42,
+                  height: 42,
+                  decoration: BoxDecoration(
+                    color: isMine
+                        ? Colors.white.withValues(alpha: 0.16)
+                        : AppColors.primary.withValues(alpha: 0.12),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(
+                    isAudioPlaying
+                        ? Icons.pause_rounded
+                        : Icons.play_arrow_rounded,
+                    color: isMine ? Colors.white : AppColors.primary,
+                    size: 28,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: _AudioWaveform(
+                    progress: isAudioPlaying ? progress : 0,
+                    activeColor: isMine ? Colors.white : AppColors.primary,
+                    inactiveColor: isMine
+                        ? Colors.white.withValues(alpha: 0.28)
+                        : AppColors.primary.withValues(alpha: 0.18),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 6),
+          Row(
             children: [
-              InkWell(
-                onTap: onAudioTap,
-                borderRadius: BorderRadius.circular(16),
-                child: Row(
-                  mainAxisSize: MainAxisSize.max,
-                  children: [
-                    Container(
-                      width: 42,
-                      height: 42,
-                      decoration: BoxDecoration(
-                        color: isMine
-                            ? Colors.white.withValues(alpha: 0.16)
-                            : AppColors.primary.withValues(alpha: 0.12),
-                        shape: BoxShape.circle,
-                      ),
-                      child: Icon(
-                        isAudioPlaying
-                            ? Icons.pause_rounded
-                            : Icons.play_arrow_rounded,
-                        color: isMine ? Colors.white : AppColors.primary,
-                        size: 28,
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: _AudioWaveform(
-                        progress: isAudioPlaying ? progress : 0,
-                        activeColor: isMine ? Colors.white : AppColors.primary,
-                        inactiveColor: isMine
-                            ? Colors.white.withValues(alpha: 0.28)
-                            : AppColors.primary.withValues(alpha: 0.18),
-                      ),
-                    ),
-                  ],
+              Text(
+                _formatDuration(
+                  isAudioPlaying ? playbackPosition : playbackDuration,
+                ),
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 10,
+                  color: isMine ? Colors.white70 : AppColors.textSecondaryLight,
                 ),
               ),
-              const SizedBox(height: 6),
-              Row(
-                children: [
-                  Text(
-                    _formatDuration(
-                      isAudioPlaying ? playbackPosition : playbackDuration,
-                    ),
+              const SizedBox(width: 8),
+              GestureDetector(
+                onTap: () {
+                  onSpeedTap?.call();
+                },
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: isMine
+                        ? Colors.white.withValues(alpha: 0.18)
+                        : AppColors.primaryTint10,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    '${playbackSpeed.toStringAsFixed(playbackSpeed.truncateToDouble() == playbackSpeed ? 0 : 2)}x',
                     style: GoogleFonts.plusJakartaSans(
                       fontSize: 10,
-                      color: isMine
-                          ? Colors.white70
-                          : AppColors.textSecondaryLight,
+                      fontWeight: FontWeight.w700,
+                      color: isMine ? Colors.white : AppColors.primary,
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  GestureDetector(
-                    onTap: () {
-                      onSpeedTap?.call();
-                    },
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 6, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: isMine
-                            ? Colors.white.withValues(alpha: 0.18)
-                            : AppColors.primaryTint10,
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Text(
-                        '${playbackSpeed.toStringAsFixed(playbackSpeed.truncateToDouble() == playbackSpeed ? 0 : 2)}x',
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w700,
-                          color: isMine ? Colors.white : AppColors.primary,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
+                ),
               ),
             ],
-          );
+          ),
+        ],
+      );
     } else if (isImage) {
       final src = message.fileUrl;
       bubbleChild = GestureDetector(
         onTap: onOpenFile,
         child: ClipRRect(
           borderRadius: BorderRadius.circular(12),
-          child: src != null && (src.startsWith('http://') || src.startsWith('https://'))
+          child: src != null &&
+                  (src.startsWith('http://') || src.startsWith('https://'))
               ? Image.network(src,
                   width: 200,
                   height: 200,
                   fit: BoxFit.cover,
-                  errorBuilder: (_, __, ___) => const Icon(Icons.broken_image_rounded))
+                  errorBuilder: (_, __, ___) =>
+                      const Icon(Icons.broken_image_rounded))
               : src != null
                   ? Image.file(File(src),
                       width: 200,
                       height: 200,
                       fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) => const Icon(Icons.broken_image_rounded))
+                      errorBuilder: (_, __, ___) =>
+                          const Icon(Icons.broken_image_rounded))
                   : const SizedBox.shrink(),
         ),
       );
@@ -1640,59 +1614,70 @@ class _MessageBubble extends StatelessWidget {
 
     if (isMine) {
       return Padding(
-        padding: const EdgeInsets.only(bottom: 12, left: 48),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.end,
+        padding: const EdgeInsets.only(bottom: 12),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.end,
           children: [
-            Container(
-              padding: const EdgeInsets.all(12),
-              constraints: BoxConstraints(
-                maxWidth: MediaQuery.of(context).size.width * 0.68,
-              ),
-              decoration: BoxDecoration(
-                color: AppColors.primary,
-                borderRadius: const BorderRadius.only(
-                  topLeft: Radius.circular(16),
-                  topRight: Radius.circular(16),
-                  bottomLeft: Radius.circular(16),
-                ),
-                boxShadow: [
-                  BoxShadow(
-                    color: AppColors.primary.withValues(alpha: 0.2),
-                    blurRadius: 6,
-                    offset: const Offset(0, 2),
+            Flexible(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    constraints: BoxConstraints(
+                      maxWidth: MediaQuery.of(context).size.width * 0.68,
+                    ),
+                    decoration: const BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [Color(0xFF3B82F6), Color(0xFF1D4ED8)],
+                      ),
+                      borderRadius: BorderRadius.only(
+                        topLeft: Radius.circular(18),
+                        topRight: Radius.circular(18),
+                        bottomLeft: Radius.circular(18),
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Color(0x402563EB),
+                          blurRadius: 10,
+                          offset: Offset(0, 3),
+                        ),
+                      ],
+                    ),
+                    child: bubbleBody,
+                  ),
+                  const SizedBox(height: 4),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        timeLabel,
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 10,
+                          color: AppColors.textSecondaryLight,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      Icon(
+                        _statusIcon(),
+                        size: 14,
+                        color: _statusColor(),
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        _statusLabel(),
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 10,
+                          color: AppColors.textSecondaryLight,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
-              child: bubbleBody,
-            ),
-            const SizedBox(height: 4),
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  timeLabel,
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 10,
-                    color: AppColors.textSecondaryLight,
-                  ),
-                ),
-                const SizedBox(width: 4),
-                Icon(
-                  _statusIcon(),
-                  size: 14,
-                  color: _statusColor(),
-                ),
-                const SizedBox(width: 4),
-                Text(
-                  _statusLabel(),
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 10,
-                    color: AppColors.textSecondaryLight,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ],
             ),
           ],
         ),
@@ -1700,9 +1685,9 @@ class _MessageBubble extends StatelessWidget {
     }
 
     return Padding(
-      padding: const EdgeInsets.only(bottom: 12, right: 48),
+      padding: const EdgeInsets.only(bottom: 12),
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.end,
+        mainAxisAlignment: MainAxisAlignment.start,
         children: [
           const CircleAvatar(
             radius: 16,
@@ -1711,42 +1696,50 @@ class _MessageBubble extends StatelessWidget {
                 Icon(Icons.person_rounded, size: 18, color: AppColors.primary),
           ),
           const SizedBox(width: 8),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Container(
-                padding: const EdgeInsets.all(12),
-                constraints: BoxConstraints(
-                  maxWidth: MediaQuery.of(context).size.width * 0.65,
-                ),
-                decoration: BoxDecoration(
-                  color: isDark ? AppColors.surfaceDark : Colors.white,
-                  borderRadius: const BorderRadius.only(
-                    topLeft: Radius.circular(16),
-                    topRight: Radius.circular(16),
-                    bottomRight: Radius.circular(16),
+          Flexible(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  constraints: BoxConstraints(
+                    maxWidth: MediaQuery.of(context).size.width * 0.65,
                   ),
-                  boxShadow: isDark
-                      ? const []
-                      : [
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.04),
-                            blurRadius: 6,
-                            offset: const Offset(0, 2),
-                          ),
-                        ],
+                  decoration: BoxDecoration(
+                    color: isDark ? const Color(0xFF1A2640) : Colors.white,
+                    borderRadius: const BorderRadius.only(
+                      topLeft: Radius.circular(18),
+                      topRight: Radius.circular(18),
+                      bottomRight: Radius.circular(18),
+                    ),
+                    border: Border.all(
+                      color: isDark
+                          ? const Color(0xFF2A3A5A)
+                          : const Color(0xFFE4EDFF),
+                      width: 0.5,
+                    ),
+                    boxShadow: isDark
+                        ? const []
+                        : [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.06),
+                              blurRadius: 8,
+                              offset: const Offset(0, 2),
+                            ),
+                          ],
+                  ),
+                  child: bubbleBody,
                 ),
-                child: bubbleBody,
-              ),
-              const SizedBox(height: 4),
-              Text(
-                timeLabel,
-                style: GoogleFonts.plusJakartaSans(
-                  fontSize: 10,
-                  color: AppColors.textSecondaryLight,
+                const SizedBox(height: 4),
+                Text(
+                  timeLabel,
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 10,
+                    color: AppColors.textSecondaryLight,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ],
       ),
@@ -1879,7 +1872,7 @@ class _InputBar extends StatelessWidget {
       child: SafeArea(
         top: false,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+          padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -1946,7 +1939,7 @@ class _InputBar extends StatelessWidget {
                               isDark: isDark,
                             )
                           : Container(
-                              constraints: const BoxConstraints(maxHeight: 120),
+                              constraints: const BoxConstraints(maxHeight: 96),
                               decoration: BoxDecoration(
                                 color: isDark
                                     ? const Color(0xFF1A2640)
@@ -1957,7 +1950,8 @@ class _InputBar extends StatelessWidget {
                                 controller: controller,
                                 maxLines: null,
                                 textInputAction: TextInputAction.newline,
-                                style: GoogleFonts.plusJakartaSans(fontSize: 14),
+                                style:
+                                    GoogleFonts.plusJakartaSans(fontSize: 14),
                                 decoration: InputDecoration(
                                   hintText: 'Message…',
                                   hintStyle: GoogleFonts.plusJakartaSans(
@@ -2028,18 +2022,16 @@ class _ComposerIconBtn extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     return InkWell(
-      borderRadius: BorderRadius.circular(20),
+      borderRadius: BorderRadius.circular(18),
       onTap: onTap,
       child: Container(
-        width: 40,
-        height: 40,
+        width: 36,
+        height: 36,
         decoration: BoxDecoration(
-          color: isDark
-              ? const Color(0xFF1A2640)
-              : const Color(0xFFF2F6FC),
+          color: isDark ? const Color(0xFF1A2640) : const Color(0xFFF2F6FC),
           shape: BoxShape.circle,
         ),
-        child: Icon(icon, size: 20, color: AppColors.primary),
+        child: Icon(icon, size: 18, color: AppColors.primary),
       ),
     );
   }
@@ -2065,8 +2057,7 @@ class _AttachmentPreviewBar extends StatelessWidget {
     final isImage = type == 'image';
     final iconColor =
         isImage ? const Color(0xFF6366F1) : const Color(0xFFEF4444);
-    final icon =
-        isImage ? Icons.image_rounded : Icons.picture_as_pdf_rounded;
+    final icon = isImage ? Icons.image_rounded : Icons.picture_as_pdf_rounded;
 
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
@@ -2102,8 +2093,8 @@ class _AttachmentPreviewBar extends StatelessWidget {
                 color: AppColors.primary,
                 shape: BoxShape.circle,
               ),
-              child: const Icon(Icons.send_rounded,
-                  color: Colors.white, size: 16),
+              child:
+                  const Icon(Icons.send_rounded, color: Colors.white, size: 16),
             ),
           ),
           const SizedBox(width: 6),
@@ -2287,8 +2278,8 @@ class _HoldToTalkButton extends StatelessWidget {
         transform: Matrix4.translationValues(0, lift, 0),
         transformAlignment: Alignment.center,
         child: Container(
-          width: 42,
-          height: 42,
+          width: 36,
+          height: 36,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
             color: willCancel
@@ -2310,7 +2301,7 @@ class _HoldToTalkButton extends StatelessWidget {
           child: Icon(
             isRecording ? Icons.mic_rounded : Icons.mic_none_rounded,
             color: isRecording ? Colors.white : AppColors.textSecondaryLight,
-            size: 20,
+            size: 18,
           ),
         ),
       ),
@@ -2340,13 +2331,11 @@ class _CancelZone extends StatelessWidget {
         shape: BoxShape.circle,
         color: willCancel
             ? AppColors.danger
-            : AppColors.danger
-                .withValues(alpha: 0.06 + 0.14 * dragFraction),
+            : AppColors.danger.withValues(alpha: 0.06 + 0.14 * dragFraction),
         border: Border.all(
           color: willCancel
               ? AppColors.danger
-              : AppColors.danger
-                  .withValues(alpha: 0.20 + 0.60 * dragFraction),
+              : AppColors.danger.withValues(alpha: 0.20 + 0.60 * dragFraction),
           width: 1.5,
         ),
       ),
@@ -2355,8 +2344,7 @@ class _CancelZone extends StatelessWidget {
         size: 18,
         color: willCancel
             ? Colors.white
-            : AppColors.danger
-                .withValues(alpha: 0.30 + 0.70 * dragFraction),
+            : AppColors.danger.withValues(alpha: 0.30 + 0.70 * dragFraction),
       ),
     );
   }
@@ -2518,12 +2506,11 @@ class _LockedRecordingRow extends StatelessWidget {
               height: 40,
               padding: const EdgeInsets.symmetric(horizontal: 12),
               decoration: BoxDecoration(
-                color: isDark
-                    ? const Color(0xFF1A2640)
-                    : const Color(0xFFF2F6FC),
+                color:
+                    isDark ? const Color(0xFF1A2640) : const Color(0xFFF2F6FC),
                 borderRadius: BorderRadius.circular(20),
-                border: Border.all(
-                    color: AppColors.primary.withValues(alpha: 0.2)),
+                border:
+                    Border.all(color: AppColors.primary.withValues(alpha: 0.2)),
               ),
               child: Row(
                 children: [
@@ -2592,8 +2579,8 @@ class _LockGuide extends StatelessWidget {
                 ? AppColors.primary
                 : AppColors.primary.withValues(alpha: 0.08 + 0.22 * progress),
             border: Border.all(
-              color: AppColors.primary
-                  .withValues(alpha: 0.25 + 0.75 * progress),
+              color:
+                  AppColors.primary.withValues(alpha: 0.25 + 0.75 * progress),
               width: 1.5,
             ),
           ),
@@ -2602,8 +2589,7 @@ class _LockGuide extends StatelessWidget {
             size: 13,
             color: isLocked
                 ? Colors.white
-                : AppColors.primary
-                    .withValues(alpha: 0.35 + 0.65 * progress),
+                : AppColors.primary.withValues(alpha: 0.35 + 0.65 * progress),
           ),
         ),
         const SizedBox(height: 3),
@@ -2628,8 +2614,8 @@ class _LockGuide extends StatelessWidget {
                 height: (24 * progress).clamp(0.0, 24.0),
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(2),
-                  color: AppColors.primary
-                      .withValues(alpha: 0.5 + 0.5 * progress),
+                  color:
+                      AppColors.primary.withValues(alpha: 0.5 + 0.5 * progress),
                 ),
               ),
             ],
@@ -2767,20 +2753,24 @@ class _SendButtonState extends State<_SendButton>
       child: ScaleTransition(
         scale: _scale,
         child: Container(
-          width: 44,
-          height: 44,
-          decoration: BoxDecoration(
-            color: AppColors.primary,
+          width: 40,
+          height: 40,
+          decoration: const BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [Color(0xFF3B82F6), Color(0xFF1D4ED8)],
+            ),
             shape: BoxShape.circle,
             boxShadow: [
               BoxShadow(
-                color: AppColors.primary.withValues(alpha: 0.3),
+                color: Color(0x402563EB),
                 blurRadius: 8,
-                offset: const Offset(0, 3),
+                offset: Offset(0, 3),
               ),
             ],
           ),
-          child: const Icon(Icons.send_rounded, color: Colors.white, size: 20),
+          child: const Icon(Icons.send_rounded, color: Colors.white, size: 18),
         ),
       ),
     );

@@ -70,6 +70,7 @@ import '../../features/groups/screens/group_detail_screen.dart';
 // ── Profile screens ───────────────────────────────────────────────────────────
 import '../../features/profile/screens/profile_screen.dart';
 import '../../features/profile/screens/edit_profile_screen.dart';
+import '../../features/profile/screens/student_analytics_screen.dart';
 
 // ── Messaging screens ─────────────────────────────────────────────────────────
 import '../../features/messaging/screens/messages_list_screen.dart';
@@ -98,6 +99,7 @@ import '../../features/super_admin/screens/super_admin_dashboard_screen.dart';
 // ── Lecturer screens ──────────────────────────────────────────────────────
 import '../../features/lecturer/screens/lecturer_dashboard_screen.dart';
 import '../../features/lecturer/screens/opportunity_applicants_screen.dart';
+import '../../features/lecturer/screens/opportunity_skill_matches_screen.dart';
 import '../../features/lecturer/screens/lecturer_ranking_screen.dart';
 import '../../features/lecturer/screens/advanced_search_screen.dart';
 import '../../features/lecturer/screens/faculty_leaderboards_screen.dart';
@@ -383,6 +385,14 @@ class AppRouter {
               },
             ),
             GoRoute(
+              path: Routes.lecturerOpportunityMatches,
+              name: RouteNames.lecturerOpportunityMatchesName,
+              builder: (_, state) {
+                final opportunity = state.extra as PostModel;
+                return OpportunitySkillMatchesScreen(opportunity: opportunity);
+              },
+            ),
+            GoRoute(
               path: Routes.lecturerRanking,
               name: RouteNames.lecturerRankingName,
               builder: (_, __) => BlocProvider(
@@ -467,6 +477,13 @@ class AppRouter {
               child: EditProfileScreen(targetUserId: targetUserId),
             );
           },
+        ),
+        GoRoute(
+          path: Routes.studentAnalytics,
+          name: RouteNames.studentAnalyticsName,
+          builder: (_, state) => StudentAnalyticsScreen(
+            userId: state.uri.queryParameters['userId'],
+          ),
         ),
         GoRoute(
           path: Routes.profile,

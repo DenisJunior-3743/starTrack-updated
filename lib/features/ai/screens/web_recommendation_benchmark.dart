@@ -11,6 +11,7 @@ class RecommendationBenchmarkSnapshot {
     required this.reasonDistribution,
     required this.algorithmLogCounts,
     required this.mediaValidation,
+    required this.opportunityMatchValidation,
   });
 
   final double localAverageTopN;
@@ -21,6 +22,37 @@ class RecommendationBenchmarkSnapshot {
   final Map<String, int> reasonDistribution;
   final Map<String, int> algorithmLogCounts;
   final MediaValidationBenchmark mediaValidation;
+  final OpportunityMatchBenchmark opportunityMatchValidation;
+}
+
+class OpportunityMatchBenchmarkGroup {
+  const OpportunityMatchBenchmarkGroup({
+    required this.opportunityId,
+    required this.opportunityTitle,
+    required this.matches,
+  });
+
+  final String opportunityId;
+  final String opportunityTitle;
+  final List<RecommendedUser> matches;
+}
+
+class OpportunityMatchBenchmark {
+  const OpportunityMatchBenchmark({
+    required this.opportunityCount,
+    required this.candidateCount,
+    required this.averageTopScore,
+    required this.averageSkillFit,
+    required this.averageFacultyFit,
+    required this.strongSkillMatchCount,
+  });
+
+  final int opportunityCount;
+  final int candidateCount;
+  final double averageTopScore;
+  final double averageSkillFit;
+  final double averageFacultyFit;
+  final int strongSkillMatchCount;
 }
 
 class MediaValidationBenchmark {
@@ -52,6 +84,8 @@ RecommendationBenchmarkSnapshot buildRecommendationBenchmark({
   required List<RecommendedPost> hybridResults,
   required List<Map<String, dynamic>> remoteLogs,
   List<PostModel> projectPosts = const <PostModel>[],
+  List<OpportunityMatchBenchmarkGroup> opportunityCollaboratorGroups =
+      const <OpportunityMatchBenchmarkGroup>[],
   int topN = 10,
 }) {
   final safeTopN = topN <= 0 ? 10 : topN;
@@ -98,6 +132,8 @@ RecommendationBenchmarkSnapshot buildRecommendationBenchmark({
     reasonDistribution: reasons,
     algorithmLogCounts: algorithmCounts,
     mediaValidation: buildMediaValidationBenchmark(projectPosts),
+    opportunityMatchValidation:
+        buildOpportunityMatchBenchmark(opportunityCollaboratorGroups),
   );
 }
 
@@ -144,6 +180,34 @@ MediaValidationBenchmark buildMediaValidationBenchmark(List<PostModel> posts) {
       'ownership': _averageScoreKey(reviewed, 'ownership_evidence'),
       'content': _averageScoreKey(reviewed, 'content_quality'),
     },
+  );
+}
+
+OpportunityMatchBenchmark buildOpportunityMatchBenchmark(
+  List<OpportunityMatchBenchmarkGroup> groups,
+) {
+  final topRows = groups
+      .where((group) => group.matches.isNotEmpty)
+      .map((group) => group.matches.first)
+      .toList(growable: false);
+  final allRows =
+      groups.expand((group) => group.matches).toList(growable: false);
+
+  return OpportunityMatchBenchmark(
+    opportunityCount: groups.length,
+    candidateCount: allRows.length,
+    averageTopScore: _average(topRows.map((row) => row.score).toList()),
+    averageSkillFit: _average(allRows
+        .map((row) => row.scoreBreakdown['opportunity_fit'] ?? 0.0)
+        .where((value) => value > 0)
+        .toList()),
+    averageFacultyFit: _average(allRows
+        .map((row) => row.scoreBreakdown['faculty_match'] ?? 0.0)
+        .where((value) => value > 0)
+        .toList()),
+    strongSkillMatchCount: allRows
+        .where((row) => row.reasons.contains('strong_skill_match'))
+        .length,
   );
 }
 

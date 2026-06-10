@@ -1,0 +1,118 @@
+@startuml MUST_StarTrack_Architecture
+!theme plain
+left to right direction
+skinparam shadowing false
+skinparam defaultFontName Segoe UI
+skinparam componentStyle rectangle
+skinparam linetype ortho
+skinparam roundCorner 10
+skinparam packageStyle rectangle
+skinparam ArrowThickness 1
+skinparam ArrowColor #4C5A67
+skinparam noteBackgroundColor #F8F4E8
+skinparam noteBorderColor #9A7B4F
+
+skinparam rectangle {
+  BorderColor #4C5A67
+  FontColor #1F2A33
+  BackgroundColor #F9FBFD
+}
+
+skinparam component {
+  BorderColor #4C5A67
+  FontColor #1F2A33
+  BackgroundColor #FFFFFF
+}
+
+skinparam ranksep 80
+skinparam nodesep 100
+skinparam padding 12
+skinparam minClassWidth 160
+
+skinparam database {
+  BorderColor #4C5A67
+  FontColor #1F2A33
+  BackgroundColor #FFFFFF
+}
+
+skinparam cloud {
+  BorderColor #4C5A67
+  FontColor #1F2A33
+  BackgroundColor #EEF5FA
+}
+
+title MUST StarTrack - High-Level Architecture
+
+rectangle "Client Layer (Flutter App)" as client #F9FBFD {
+  component "Presentation Layer\nScreens + Widgets" as ui #FFFFFF
+  component "State Management\nCubit / BLoC" as state #FFFFFF
+  component "Navigation + Guards\nGoRouter + RBAC" as router #FFFFFF
+}
+
+rectangle "Application Services" as appsvc {
+  component "Feed Service" as feedsvc
+  component "Messaging Service" as msgsvc
+  component "Recommendation Service\n(Local ranking + optional AI rerank)" as recsvc
+  component "Chatbot Service\n(FAQ/Docs + optional AI fallback)" as botsvc
+  component "Sync Service\n(Queue push/pull + retry)" as syncsvc
+  component "Notification Service" as notifsvc
+}
+
+rectangle "Data Layer" as data {
+  database "SQLite\n(Local-first cache)" as sqlite
+  component "DAOs\nUsers, Profiles, Posts, Groups, Messages" as daos
+  component "Sync Queue" as queue
+}
+
+cloud "Cloud Services" as cloud {
+  component "Firebase Auth" as fbauth
+  component "Cloud Firestore" as firestore
+  component "Firebase Messaging" as fcm
+  component "Firebase Storage" as fbstorage
+  component "Cloudinary" as cloudinary
+  component "OpenAI API\n(Optional)" as openai
+}
+
+ui --> state : UI events and rendering
+state --> router : role-aware navigation
+state --> appsvc : business operations
+
+feedsvc --> daos : read/write content
+msgsvc --> daos : read/write messages
+recsvc --> daos : user/post signals
+botsvc --> daos : FAQ/project knowledge
+syncsvc --> queue : enqueue/dequeue jobs
+syncsvc --> daos : sync status updates
+notifsvc --> daos : local notification state
+
+daos --> sqlite : persistent local cache
+
+syncsvc --> firestore : push/pull data
+syncsvc --> fbauth : session-aware sync
+notifsvc --> fcm : delivery and token updates
+feedsvc --> fbstorage : media objects
+msgsvc --> cloudinary : media upload pipeline
+recsvc --> openai : optional rerank
+botsvc --> openai : optional fallback answers
+
+note right of recsvc
+Local ranking always runs first.
+OpenAI rerank is optional.
+end note
+
+note right of syncsvc
+Offline-first:
+1) Write local
+2) Enqueue sync job
+3) Push when online
+4) Pull latest updates
+end note
+
+legend right
+|= Type |= Meaning |
+| Client/App boxes | In-app modules |
+| Data layer | Local persistence and queue |
+| Cloud services | External integrations |
+endlegend
+
+@enduml

@@ -35,19 +35,118 @@ service cloud.firestore {
       ]);
     }
 
+    function touchesOnlyViewCountFields() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+        'view_count',
+        'viewCount',
+        'updated_at',
+        'server_ts'
+      ]);
+    }
+
+    function touchesOnlyOwnerRemovalRequestFields() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+        'is_archived',
+        'deletion_requested',
+        'deletion_requested_by',
+        'deletion_request_reason',
+        'deletion_requested_at',
+        'updated_at',
+        'server_ts'
+      ]);
+    }
+
+    function touchesOnlyOwnerArchiveFields() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+        'is_archived',
+        'updated_at',
+        'server_ts'
+      ]);
+    }
+
+    function isOwnerRemovalRequest() {
+      return resource.data.author_id == uid()
+        && request.resource.data.author_id == resource.data.author_id
+        && request.resource.data.is_archived == true
+        && request.resource.data.deletion_requested == true
+        && request.resource.data.deletion_requested_by == uid()
+        && touchesOnlyOwnerRemovalRequestFields();
+    }
+
+    function isOwnerArchiveUpdate() {
+      return resource.data.author_id == uid()
+        && request.resource.data.author_id == resource.data.author_id
+        && touchesOnlyOwnerArchiveFields();
+    }
+
+    function aiScores() {
+      return request.resource.data.get('ai_scores', {});
+    }
+
+    function aiScore(key) {
+      return aiScores().get(key, 0);
+    }
+
+    function hasProjectOwnershipEvidence() {
+      return request.resource.data.get('ownership_answers', {}).size() >= 2;
+    }
+
+    function isAiAutoApprovedProjectCreate() {
+      return request.resource.data.get('type', 'project') == 'project'
+        && request.resource.data.get('moderation_status', 'pending') == 'approved'
+        && request.resource.data.get('ai_review_status', '') == 'auto_approved'
+        && request.resource.data.get('ai_decision', '') == 'approve'
+        && request.resource.data.get('ai_confidence', 0) >= 0.88
+        && aiScore('academic_relevance') >= 78
+        && aiScore('originality') >= 70
+        && aiScore('ownership_evidence') >= 65
+        && aiScore('safety') >= 90
+        && aiScore('completeness') >= 70
+        && hasProjectOwnershipEvidence();
+    }
+
+    function isAiAutoRejectedProjectCreate() {
+      return request.resource.data.get('type', 'project') == 'project'
+        && request.resource.data.get('moderation_status', 'pending') == 'rejected'
+        && request.resource.data.get('ai_review_status', '') == 'auto_rejected'
+        && request.resource.data.get('ai_decision', '') == 'reject'
+        && request.resource.data.get('ai_confidence', 0) >= 0.82
+        && (
+          aiScore('safety') <= 55
+          || aiScore('academic_relevance') <= 40
+          || aiScore('originality') <= 35
+          || aiScore('ownership_evidence') <= 25
+        );
+    }
+
+    function isStudentAiModeratedCreate() {
+      return isStudentRole()
+        && request.resource.data.author_id == uid()
+        && (
+          isAiAutoApprovedProjectCreate()
+          || isAiAutoRejectedProjectCreate()
+        );
+    }
+
     // Same as hasAllowedDomainForRole but uses a role value passed as
     // an argument instead of reading from the (possibly missing) user doc.
     // Used for the users/create rule where the document doesn't exist yet.
     function domainMatchesRole(role) {
       return (role == 'student'   && authEmail().matches('.*@std\\.must\\.ac\\.ug'))
-          || (role in ['lecturer', 'staff'] && authEmail().matches('.*@staff\\.must\\.ac\\.ug'))
-          || (role in ['admin', 'super_admin'] && authEmail().matches('.*@must\\.ac\\.ug'));
+          || (role in ['lecturer', 'staff']
+              && (authEmail().matches('.*@staff\\.must\\.ac\\.ug')
+                  || (authEmail().matches('.*@must\\.ac\\.ug')
+                      && authEmail() != 'admin@must.ac.ug')))
+          || (role in ['admin', 'super_admin'] && authEmail() == 'admin@must.ac.ug');
     }
 
     function hasAllowedDomainForRole() {
       return (isStudentRole() && authEmail().matches('.*@std\\.must\\.ac\\.ug'))
-        || (isStaffRole() && authEmail().matches('.*@staff\\.must\\.ac\\.ug'))
-        || (isAdminRole() && authEmail().matches('.*@must\\.ac\\.ug'));
+        || (isStaffRole()
+            && (authEmail().matches('.*@staff\\.must\\.ac\\.ug')
+                || (authEmail().matches('.*@must\\.ac\\.ug')
+                    && authEmail() != 'admin@must.ac.ug')))
+        || (isAdminRole() && authEmail() == 'admin@must.ac.ug');
     }
 
     function isMustUser() {
@@ -142,6 +241,7 @@ service cloud.firestore {
             isStudentRole()
             && request.resource.data.get('moderation_status', 'pending') == 'pending'
           )
+          || isStudentAiModeratedCreate()
           || (
             isPrivilegedPublisher()
             && request.resource.data.get('moderation_status', 'approved') in ['approved', 'pending']
@@ -151,6 +251,9 @@ service cloud.firestore {
       allow update: if isMustUser()
         && (
           isAdmin()
+          || touchesOnlyViewCountFields()
+          || isOwnerRemovalRequest()
+          || isOwnerArchiveUpdate()
           || (
             resource.data.author_id == uid()
             && request.resource.data.author_id == resource.data.author_id
@@ -159,17 +262,17 @@ service cloud.firestore {
         );
 
       allow delete: if isMustUser()
-        && (resource.data.author_id == uid() || isAdmin());
+        && isAdmin();
 
 
       match /likes/{likerId} {
         allow read: if true;  // public like counts
-        allow write: if isMustUser() && likerId == uid();
+        allow write: if isMustUser() && (likerId == uid() || isAdmin());
       }
 
       match /dislikes/{dislikerId} {
         allow read: if true;  // public dislike counts
-        allow write: if isMustUser() && dislikerId == uid();
+        allow write: if isMustUser() && (dislikerId == uid() || isAdmin());
       }
     }
 
@@ -253,7 +356,8 @@ service cloud.firestore {
           )
         );
 
-      allow delete: if isMustUser() && resource.data.user_id == uid();
+      allow delete: if isMustUser()
+        && (resource.data.user_id == uid() || isAdmin());
     }
 
 
@@ -293,7 +397,7 @@ service cloud.firestore {
            .hasOnly(['status', 'updated_at', 'responded_at']);
 
       allow delete: if isMustUser()
-        && resource.data.sender_id == uid();
+        && (resource.data.sender_id == uid() || isAdmin());
     }
 
 
@@ -394,6 +498,36 @@ service cloud.firestore {
         && request.resource.data.user_id == request.auth.uid;
 
       allow delete: if isAdmin();
+    }
+
+
+    // ACTIVITY LOGS
+    match /activity_logs/{logId} {
+
+      // Activity logs power the admin/web analytics panels. Individual users
+      // may write only their own events, while reads stay admin-only.
+      allow read: if isAdmin();
+
+      allow create, update: if request.auth != null
+        && request.resource.data.user_id == request.auth.uid;
+
+      allow delete: if isAdmin();
+    }
+
+
+    // LECTURER STUDENT RATINGS
+    match /lecturer_student_ratings/{ratingId} {
+
+      allow read: if isMustUser();
+
+      allow create, update: if isMustUser()
+        && isStaffRole()
+        && request.resource.data.lecturer_id == uid()
+        && request.resource.data.stars >= 1
+        && request.resource.data.stars <= 5;
+
+      allow delete: if isAdmin()
+        || (isMustUser() && resource.data.lecturer_id == uid());
     }
 
 

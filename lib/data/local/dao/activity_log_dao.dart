@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
+import 'sync_queue_dao.dart';
 import '../database_helper.dart';
 import '../schema/database_schema.dart';
 
@@ -18,9 +19,14 @@ class PostRatingSignals {
 
 class ActivityLogDao {
   final DatabaseHelper _db;
+  final SyncQueueDao? _syncQueueDao;
   final _uuid = const Uuid();
 
-  ActivityLogDao({DatabaseHelper? db}) : _db = db ?? DatabaseHelper.instance;
+  ActivityLogDao({
+    DatabaseHelper? db,
+    SyncQueueDao? syncQueueDao,
+  })  : _db = db ?? DatabaseHelper.instance,
+        _syncQueueDao = syncQueueDao;
 
   Future<void> logAction({
     required String userId,
@@ -31,20 +37,41 @@ class ActivityLogDao {
   }) async {
     if (userId.trim().isEmpty) return;
 
+    final logId = _uuid.v4();
+    final createdAt = DateTime.now().toIso8601String();
+    final metadataJson = jsonEncode(metadata);
     final db = await _db.database;
     await db.insert(
       DatabaseSchema.tableActivityLogs,
       {
-        'id': _uuid.v4(),
+        'id': logId,
         'user_id': userId,
         'action': action,
         'entity_type': entityType,
         'entity_id': entityId,
-        'metadata': jsonEncode(metadata),
-        'created_at': DateTime.now().toIso8601String(),
+        'metadata': metadataJson,
+        'created_at': createdAt,
       },
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
+
+    if (_syncQueueDao != null) {
+      await _syncQueueDao.enqueue(
+        operation: 'create',
+        entity: 'activity_logs',
+        entityId: logId,
+        payload: {
+          'id': logId,
+          'user_id': userId,
+          'action': action,
+          'entity_type': entityType,
+          'entity_id': entityId,
+          'metadata': metadata,
+          'metadata_json': metadataJson,
+          'created_at': createdAt,
+        },
+      );
+    }
   }
 
   Future<void> logSearch({
@@ -80,7 +107,8 @@ class ActivityLogDao {
     );
   }
 
-  Future<Set<String>> getRecentCategorySignals(String userId, {int limit = 40}) async {
+  Future<Set<String>> getRecentCategorySignals(String userId,
+      {int limit = 40}) async {
     final db = await _db.database;
     final rows = await db.rawQuery('''
       SELECT DISTINCT LOWER(p.category) AS category
@@ -100,7 +128,29 @@ class ActivityLogDao {
         .toSet();
   }
 
-  Future<Set<String>> getRecentSearchTerms(String userId, {int limit = 20}) async {
+  Future<Set<String>> getRecentFacultySignals(String userId,
+      {int limit = 40}) async {
+    final db = await _db.database;
+    final rows = await db.rawQuery('''
+      SELECT DISTINCT LOWER(p.faculty) AS faculty
+      FROM ${DatabaseSchema.tableActivityLogs} a
+      INNER JOIN ${DatabaseSchema.tablePosts} p ON p.id = a.entity_id
+      WHERE a.user_id = ?
+        AND a.entity_type = ?
+        AND a.action IN ('view_post', 'like_post', 'comment_post', 'share_post', 'join_opportunity')
+        AND p.faculty IS NOT NULL
+      ORDER BY a.created_at DESC
+      LIMIT ?
+    ''', [userId, DatabaseSchema.tablePosts, limit]);
+
+    return rows
+        .map((row) => row['faculty']?.toString() ?? '')
+        .where((value) => value.isNotEmpty)
+        .toSet();
+  }
+
+  Future<Set<String>> getRecentSearchTerms(String userId,
+      {int limit = 20}) async {
     final db = await _db.database;
     final rows = await db.query(
       DatabaseSchema.tableSearchHistory,
@@ -153,7 +203,10 @@ class ActivityLogDao {
     for (final row in rows) {
       final userId = row['user_id']?.toString().trim();
       final postId = row['entity_id']?.toString().trim();
-      if (userId == null || userId.isEmpty || postId == null || postId.isEmpty) {
+      if (userId == null ||
+          userId.isEmpty ||
+          postId == null ||
+          postId.isEmpty) {
         continue;
       }
 
@@ -283,8 +336,10 @@ class ActivityLogDao {
 
       final userId = row['user_id']?.toString() ?? '';
       final createdAtRaw = row['created_at']?.toString();
-      final createdAt = DateTime.tryParse(createdAtRaw ?? '') ?? DateTime.fromMillisecondsSinceEpoch(0);
-      final metadata = _tryDecodeMap(row['metadata']?.toString() ?? '{}') ?? const <String, dynamic>{};
+      final createdAt = DateTime.tryParse(createdAtRaw ?? '') ??
+          DateTime.fromMillisecondsSinceEpoch(0);
+      final metadata = _tryDecodeMap(row['metadata']?.toString() ?? '{}') ??
+          const <String, dynamic>{};
       final reason = (metadata['reason']?.toString().trim().isNotEmpty == true)
           ? metadata['reason'].toString().trim()
           : 'Other';
@@ -309,9 +364,8 @@ class ActivityLogDao {
 
       final reasons = current['_reasons'] as Map<String, int>;
       reasons[reason] = (reasons[reason] ?? 0) + 1;
-      current['topReason'] = reasons.entries
-          .reduce((a, b) => a.value >= b.value ? a : b)
-          .key;
+      current['topReason'] =
+          reasons.entries.reduce((a, b) => a.value >= b.value ? a : b).key;
     }
 
     if (grouped.isEmpty) {
@@ -351,17 +405,22 @@ class ActivityLogDao {
         'authorName': post?['author_name']?.toString() ?? 'Unknown',
         'reportsCount': reportsCount,
         'latestReporterId': summary['latestReporterId']?.toString() ?? '',
-        'latestReportedAt': (summary['latestReportedAt'] as DateTime).toIso8601String(),
+        'latestReportedAt':
+            (summary['latestReportedAt'] as DateTime).toIso8601String(),
         'topReason': topReason,
         'risk': risk,
         'isArchived': (post?['is_archived'] as int? ?? 0) == 1,
-        'moderationStatus': post?['moderation_status']?.toString() ?? 'approved',
+        'moderationStatus':
+            post?['moderation_status']?.toString() ?? 'approved',
       };
     }).toList();
 
     summaries.sort((a, b) {
-      final left = DateTime.tryParse(a['latestReportedAt']?.toString() ?? '') ?? DateTime.fromMillisecondsSinceEpoch(0);
-      final right = DateTime.tryParse(b['latestReportedAt']?.toString() ?? '') ?? DateTime.fromMillisecondsSinceEpoch(0);
+      final left = DateTime.tryParse(a['latestReportedAt']?.toString() ?? '') ??
+          DateTime.fromMillisecondsSinceEpoch(0);
+      final right =
+          DateTime.tryParse(b['latestReportedAt']?.toString() ?? '') ??
+              DateTime.fromMillisecondsSinceEpoch(0);
       return right.compareTo(left);
     });
 
@@ -373,7 +432,8 @@ class ActivityLogDao {
     int days = 7,
   }) async {
     final db = await _db.database;
-    final cutoff = DateTime.now().subtract(Duration(days: days)).toIso8601String();
+    final cutoff =
+        DateTime.now().subtract(Duration(days: days)).toIso8601String();
     final rows = await db.rawQuery(
       '''
       SELECT COUNT(*) AS count
@@ -388,7 +448,8 @@ class ActivityLogDao {
 
   Future<int> getActiveUserCountSince({int days = 7}) async {
     final db = await _db.database;
-    final cutoff = DateTime.now().subtract(Duration(days: days)).toIso8601String();
+    final cutoff =
+        DateTime.now().subtract(Duration(days: days)).toIso8601String();
     final rows = await db.rawQuery(
       '''
       SELECT COUNT(DISTINCT user_id) AS count
@@ -442,7 +503,8 @@ class ActivityLogDao {
     int limit = 10,
   }) async {
     final db = await _db.database;
-    final cutoff = DateTime.now().subtract(Duration(days: days)).toIso8601String();
+    final cutoff =
+        DateTime.now().subtract(Duration(days: days)).toIso8601String();
     final rows = await db.rawQuery(
       '''
       SELECT action, COUNT(*) AS total
@@ -469,7 +531,8 @@ class ActivityLogDao {
     int days = 14,
   }) async {
     final db = await _db.database;
-    final cutoff = DateTime.now().subtract(Duration(days: days)).toIso8601String();
+    final cutoff =
+        DateTime.now().subtract(Duration(days: days)).toIso8601String();
     final rows = await db.rawQuery(
       '''
       SELECT SUBSTR(created_at, 1, 10) AS day,
@@ -494,11 +557,151 @@ class ActivityLogDao {
         .toList();
   }
 
+  Future<List<Map<String, dynamic>>> getUserDailyActionSeries({
+    required String userId,
+    int days = 30,
+  }) async {
+    final safeUserId = userId.trim();
+    if (safeUserId.isEmpty) return const [];
+
+    final db = await _db.database;
+    final cutoff =
+        DateTime.now().subtract(Duration(days: days - 1)).toIso8601String();
+    final rows = await db.rawQuery(
+      '''
+      SELECT SUBSTR(created_at, 1, 10) AS day,
+             COUNT(*) AS total_actions,
+             SUM(CASE WHEN action = 'view_post' THEN 1 ELSE 0 END) AS views,
+             SUM(CASE WHEN action IN ('like_post', 'dislike_post', 'rate_post') THEN 1 ELSE 0 END) AS reactions,
+             SUM(CASE WHEN action IN ('comment_post', 'reply_comment') THEN 1 ELSE 0 END) AS comments,
+             SUM(CASE WHEN action = 'join_opportunity' THEN 1 ELSE 0 END) AS opportunities,
+             SUM(CASE WHEN action LIKE 'search_%' THEN 1 ELSE 0 END) AS searches
+      FROM ${DatabaseSchema.tableActivityLogs}
+      WHERE user_id = ?
+        AND created_at >= ?
+      GROUP BY day
+      ORDER BY day ASC
+      ''',
+      [safeUserId, cutoff],
+    );
+
+    return rows
+        .map(
+          (row) => {
+            'day': row['day']?.toString() ?? '',
+            'totalActions': row['total_actions'] as int? ?? 0,
+            'views': row['views'] as int? ?? 0,
+            'reactions': row['reactions'] as int? ?? 0,
+            'comments': row['comments'] as int? ?? 0,
+            'opportunities': row['opportunities'] as int? ?? 0,
+            'searches': row['searches'] as int? ?? 0,
+          },
+        )
+        .toList();
+  }
+
+  Future<List<Map<String, dynamic>>> getUserTopActions({
+    required String userId,
+    int days = 30,
+    int limit = 8,
+  }) async {
+    final safeUserId = userId.trim();
+    if (safeUserId.isEmpty) return const [];
+
+    final db = await _db.database;
+    final cutoff =
+        DateTime.now().subtract(Duration(days: days - 1)).toIso8601String();
+    final rows = await db.rawQuery(
+      '''
+      SELECT action, COUNT(*) AS total
+      FROM ${DatabaseSchema.tableActivityLogs}
+      WHERE user_id = ?
+        AND created_at >= ?
+      GROUP BY action
+      ORDER BY total DESC
+      LIMIT ?
+      ''',
+      [safeUserId, cutoff, limit],
+    );
+
+    return rows
+        .map(
+          (row) => {
+            'action': row['action']?.toString() ?? '',
+            'total': row['total'] as int? ?? 0,
+          },
+        )
+        .toList();
+  }
+
+  Future<List<Map<String, dynamic>>> getRecentLogsForUser({
+    required String userId,
+    int limit = 20,
+  }) async {
+    final safeUserId = userId.trim();
+    if (safeUserId.isEmpty) return const [];
+
+    final db = await _db.database;
+    final rows = await db.query(
+      DatabaseSchema.tableActivityLogs,
+      columns: [
+        'id',
+        'user_id',
+        'action',
+        'entity_type',
+        'entity_id',
+        'metadata',
+        'created_at',
+      ],
+      where: 'user_id = ?',
+      whereArgs: [safeUserId],
+      orderBy: 'created_at DESC',
+      limit: limit,
+    );
+
+    return rows.map((row) {
+      final metadataRaw = row['metadata']?.toString() ?? '{}';
+      final metadata = _tryDecodeMap(metadataRaw) ?? const <String, dynamic>{};
+      return {
+        'id': row['id']?.toString() ?? '',
+        'userId': row['user_id']?.toString() ?? '',
+        'action': row['action']?.toString() ?? '',
+        'entityType': row['entity_type']?.toString() ?? '',
+        'entityId': row['entity_id']?.toString() ?? '',
+        'metadata': metadata,
+        'createdAt': row['created_at']?.toString() ?? '',
+      };
+    }).toList();
+  }
+
+  Future<int> getUserActiveDayCount({
+    required String userId,
+    int days = 30,
+  }) async {
+    final safeUserId = userId.trim();
+    if (safeUserId.isEmpty) return 0;
+
+    final db = await _db.database;
+    final cutoff =
+        DateTime.now().subtract(Duration(days: days - 1)).toIso8601String();
+    final rows = await db.rawQuery(
+      '''
+      SELECT COUNT(DISTINCT SUBSTR(created_at, 1, 10)) AS count
+      FROM ${DatabaseSchema.tableActivityLogs}
+      WHERE user_id = ?
+        AND created_at >= ?
+      ''',
+      [safeUserId, cutoff],
+    );
+    return rows.first['count'] as int? ?? 0;
+  }
+
   Future<Map<String, dynamic>> getAdvertAnalyticsSummary({
     int days = 30,
   }) async {
     final db = await _db.database;
-    final cutoff = DateTime.now().subtract(Duration(days: days)).toIso8601String();
+    final cutoff =
+        DateTime.now().subtract(Duration(days: days)).toIso8601String();
 
     final rows = await db.query(
       DatabaseSchema.tableActivityLogs,
@@ -537,7 +740,9 @@ class ActivityLogDao {
     final ctr = impressions > 0 ? (opens / impressions) : 0.0;
     final topFaculty = facultyCounts.entries.isEmpty
         ? null
-        : facultyCounts.entries.reduce((a, b) => a.value >= b.value ? a : b).key;
+        : facultyCounts.entries
+            .reduce((a, b) => a.value >= b.value ? a : b)
+            .key;
 
     return {
       'impressions': impressions,

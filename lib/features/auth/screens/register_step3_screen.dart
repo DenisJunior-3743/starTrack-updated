@@ -232,9 +232,10 @@ class _RegisterStep3ScreenState extends State<RegisterStep3Screen> {
       widget.combinedData['returnTo']?.toString(),
     );
 
+    final colorScheme = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
     return BlocProvider.value(
-      // Use the global singleton so sl<AuthCubit>().currentUser is set
-      // everywhere (e.g. create_post_screen) after registration completes.
       value: sl<AuthCubit>(),
       child: BlocConsumer<AuthCubit, AuthState>(
         listener: (ctx, state) {
@@ -259,24 +260,32 @@ class _RegisterStep3ScreenState extends State<RegisterStep3Screen> {
               leading: BackButton(onPressed: () => ctx.pop()),
             ),
             body: Container(
-              decoration: const BoxDecoration(
+              decoration: BoxDecoration(
                 gradient: LinearGradient(
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
-                  colors: [Color(0xFFF8FBFF), Color(0xFFECF3FF)],
+                  colors: isDark
+                      ? [colorScheme.surface, colorScheme.surface]
+                      : [colorScheme.surface, colorScheme.surface],
                 ),
               ),
               child: Stack(
                 children: [
-                  const Positioned(
+                  Positioned(
                     top: -80,
                     right: -70,
-                    child: _GlowBlob(size: 220, color: Color(0x332563EB)),
+                    child: _GlowBlob(
+                      size: 220,
+                      color: colorScheme.primary.withValues(alpha: isDark ? 0.18 : 0.20),
+                    ),
                   ),
-                  const Positioned(
+                  Positioned(
                     bottom: -90,
                     left: -85,
-                    child: _GlowBlob(size: 250, color: Color(0x221152D4)),
+                    child: _GlowBlob(
+                      size: 250,
+                      color: colorScheme.secondary.withValues(alpha: isDark ? 0.13 : 0.14),
+                    ),
                   ),
                   Form(
                     key: _formKey,
@@ -285,24 +294,88 @@ class _RegisterStep3ScreenState extends State<RegisterStep3Screen> {
                         const ProgressStepper(currentStep: 3),
                         Expanded(
                           child: SingleChildScrollView(
-                            padding: const EdgeInsets.all(AppDimensions.spacingMd),
+                            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
                             child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const SizedBox(height: 6),
+                          // Step hero
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(18),
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
+                                colors: [colorScheme.primary, colorScheme.secondary],
+                              ),
+                              borderRadius: BorderRadius.circular(
+                                  AppDimensions.radiusLg),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: colorScheme.primary.withValues(alpha: 0.28),
+                                  blurRadius: 18,
+                                  offset: const Offset(0, 6),
+                                ),
+                              ],
+                            ),
+                            child: Row(
+                              children: [
+                                Container(
+                                  width: 46,
+                                  height: 46,
+                                  decoration: BoxDecoration(
+                                    color: colorScheme.onPrimary.withValues(alpha: 0.20),
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  child: Icon(Icons.lock_outline_rounded,
+                                      color: colorScheme.onPrimary, size: 24),
+                                ),
+                                const SizedBox(width: 14),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text('Secure Your Account',
+                                          style: GoogleFonts.spaceGrotesk(
+                                              fontSize: 18,
+                                              fontWeight: FontWeight.w800,
+                                            color: colorScheme.onPrimary,
+                                              letterSpacing: -0.3)),
+                                      const SizedBox(height: 3),
+                                      Text(
+                                          'Set a strong password to protect your account.',
+                                          style: GoogleFonts.plusJakartaSans(
+                                              fontSize: 12.5,
+                                              color: colorScheme.onPrimary
+                                                  .withValues(alpha: 0.80))),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 20),
 
-                          Text('Secure Your Account',
-                            style: GoogleFonts.plusJakartaSans(
-                              fontSize: 24, fontWeight: FontWeight.w700,
-                              letterSpacing: -0.3,
-                            )),
-                          const SizedBox(height: 4),
-                          Text('Set a strong password for your MUST StarTrack account.',
-                            style: GoogleFonts.plusJakartaSans(
-                              fontSize: 13, color: AppColors.textSecondaryLight)),
-                          const SizedBox(height: 24),
-
-                          // â”€â”€ Password â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+                          // Fields card
+                          Container(
+                            decoration: BoxDecoration(
+                              color: colorScheme.surface,
+                              borderRadius:
+                                  BorderRadius.circular(AppDimensions.radiusLg),
+                              border: Border.all(
+                                  color: colorScheme.outline.withValues(alpha: 0.20)),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: colorScheme.primary.withValues(alpha: isDark ? 0.14 : 0.08),
+                                  blurRadius: 16,
+                                  offset: const Offset(0, 4),
+                                ),
+                              ],
+                            ),
+                            padding: const EdgeInsets.all(18),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
                           StTextField(
                             label: AppStrings.password,
                             hint: 'Enter your password',
@@ -382,71 +455,100 @@ class _RegisterStep3ScreenState extends State<RegisterStep3Screen> {
                             validator: (v) => MustValidators.validatePasswordMatch(
                                 _passwordCtrl.text, v),
                           ),
-                          const SizedBox(height: 20),
-
-                          // â”€â”€ Terms checkbox â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-                          _TermsCheckbox(
-                            value: _termsAccepted,
-                            onChanged: (v) => setState(() => _termsAccepted = v ?? false),
-                            onOpenTerms: () => _showPolicyDialog(isPrivacy: false),
-                            onOpenPrivacy: () => _showPolicyDialog(isPrivacy: true),
+                                const SizedBox(height: 20),
+                                _TermsCheckbox(
+                                  value: _termsAccepted,
+                                  onChanged: (v) =>
+                                      setState(() => _termsAccepted = v ?? false),
+                                  onOpenTerms: () =>
+                                      _showPolicyDialog(isPrivacy: false),
+                                  onOpenPrivacy: () =>
+                                      _showPolicyDialog(isPrivacy: true),
+                                ),
+                              ],
+                            ),
                           ),
-
-                          // â”€â”€ Verification notice â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-                          const SizedBox(height: 12),
+                          const SizedBox(height: 16),
+                          // Verification notice
                           Row(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              const Icon(Icons.info_outline_rounded,
-                                  size: 16, color: AppColors.primary),
+                              Icon(Icons.info_outline_rounded,
+                                  size: 15, color: colorScheme.primary),
                               const SizedBox(width: 8),
                               Expanded(
                                 child: Text(
                                   'A verification link will be sent to your institutional email.',
                                   style: GoogleFonts.plusJakartaSans(
-                                    fontSize: 12, fontStyle: FontStyle.italic,
-                                    color: AppColors.textSecondaryLight),
+                                    fontSize: 12,
+                                    fontStyle: FontStyle.italic,
+                                    color: colorScheme.onSurface.withValues(alpha: 0.70),
+                                  ),
                                 ),
                               ),
                             ],
                           ),
-                          const SizedBox(height: 28),
-
-                          // â”€â”€ Complete button â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-                          SizedBox(
-                            width: double.infinity,
-                            height: 48,
-                            child: ElevatedButton(
-                              onPressed: loading ? null : () => _submit(ctx),
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: const Color(0xFF2E7D32),
-                                foregroundColor: Colors.white,
-                                disabledBackgroundColor:
-                                    const Color(0xFF2E7D32)
-                                        .withValues(alpha: 0.45),
-                                disabledForegroundColor:
-                                    Colors.white.withValues(alpha: 0.75),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(
-                                      AppDimensions.radiusMd),
-                                ),
+                          const SizedBox(height: 24),
+                          // Complete registration button
+                          GestureDetector(
+                            onTap: loading ? null : () => _submit(ctx),
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 150),
+                              width: double.infinity,
+                              height: 52,
+                              decoration: BoxDecoration(
+                                gradient: loading
+                                    ? null
+                                    : LinearGradient(
+                                        colors: [
+                                          colorScheme.primary,
+                                          colorScheme.secondary,
+                                        ],
+                                      ),
+                                color: loading
+                                    ? colorScheme.primary.withValues(alpha: 0.45)
+                                    : null,
+                                borderRadius: BorderRadius.circular(
+                                    AppDimensions.radiusMd),
+                                boxShadow: loading
+                                    ? []
+                                    : [
+                                        BoxShadow(
+                                          color: colorScheme.primary.withValues(alpha: 0.36),
+                                          blurRadius: 18,
+                                          offset: const Offset(0, 6),
+                                        ),
+                                      ],
                               ),
-                              child: loading
-                                  ? const SizedBox(
-                                      width: 20,
-                                      height: 20,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                        color: Colors.white,
-                                      ),
-                                    )
-                                  : Text(
-                                      AppStrings.completeRegistration,
-                                      style: GoogleFonts.plusJakartaSans(
-                                        fontSize: 14,
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: loading
+                                    ? [
+                                        SizedBox(
+                                          width: 22,
+                                          height: 22,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2.5,
+                                            color: colorScheme.onPrimary,
+                                          ),
+                                        ),
+                                      ]
+                                    : [
+                                        Icon(
+                                            Icons.check_circle_outline_rounded,
+                                            color: colorScheme.onPrimary,
+                                            size: 20),
+                                        const SizedBox(width: 10),
+                                        Text(
+                                          AppStrings.completeRegistration,
+                                          style: GoogleFonts.plusJakartaSans(
+                                            fontSize: 15,
+                                            fontWeight: FontWeight.w700,
+                                            color: colorScheme.onPrimary,
+                                          ),
+                                        ),
+                                      ],
+                              ),
                             ),
                           ),
                           const SizedBox(height: 40),
@@ -524,16 +626,17 @@ class _TermsCheckbox extends StatelessWidget {
             child: RichText(
               text: TextSpan(
                 style: GoogleFonts.plusJakartaSans(
-                  fontSize: 13, color: AppColors.textSecondaryLight),
+                  fontSize: 13,
+                  color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.72)),
                 children: [
                   const TextSpan(text: 'I agree to the '),
                   TextSpan(
                     text: 'Terms of Service',
-                    style: const TextStyle(
-                      color: AppColors.primary,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.primary,
                       fontWeight: FontWeight.w600,
                       decoration: TextDecoration.underline,
-                      decorationColor: AppColors.primary,
+                      decorationColor: Theme.of(context).colorScheme.primary,
                     ),
                     recognizer: TapGestureRecognizer()
                       ..onTap = onOpenTerms,
@@ -541,11 +644,11 @@ class _TermsCheckbox extends StatelessWidget {
                   const TextSpan(text: ' and '),
                   TextSpan(
                     text: 'Privacy Policy',
-                    style: const TextStyle(
-                      color: AppColors.primary,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.primary,
                       fontWeight: FontWeight.w600,
                       decoration: TextDecoration.underline,
-                      decorationColor: AppColors.primary,
+                      decorationColor: Theme.of(context).colorScheme.primary,
                     ),
                     recognizer: TapGestureRecognizer()..onTap = onOpenPrivacy,
                   ),

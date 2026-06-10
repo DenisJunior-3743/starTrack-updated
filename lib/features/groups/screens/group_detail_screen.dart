@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
@@ -25,9 +27,11 @@ class GroupDetailScreen extends StatefulWidget {
   const GroupDetailScreen({
     super.key,
     required this.groupId,
+    this.initialGroup,
   });
 
   final String groupId;
+  final GroupModel? initialGroup;
 
   @override
   State<GroupDetailScreen> createState() => _GroupDetailScreenState();
@@ -37,6 +41,7 @@ class _GroupDetailScreenState extends State<GroupDetailScreen>
     with SingleTickerProviderStateMixin {
   late final TabController _tabController;
   bool _loading = true;
+  bool _remoteRefreshing = false;
   GroupModel? _group;
   GroupMemberModel? _myMembership;
   List<GroupMemberModel> _members = const [];
@@ -50,7 +55,14 @@ class _GroupDetailScreenState extends State<GroupDetailScreen>
   void initState() {
     super.initState();
     _tabController = TabController(length: 3, vsync: this);
-    _load();
+    _group = widget.initialGroup;
+    _loading = widget.initialGroup == null;
+    unawaited(
+      _load(
+        showLoading: widget.initialGroup == null,
+        refreshRemote: true,
+      ),
+    );
   }
 
   @override
@@ -59,14 +71,65 @@ class _GroupDetailScreenState extends State<GroupDetailScreen>
     super.dispose();
   }
 
-  Future<void> _load() async {
-    setState(() => _loading = true);
+  Future<
+      ({
+        GroupModel? group,
+        GroupMemberModel? myMembership,
+        List<GroupMemberModel> members,
+        List<PostModel> posts,
+      })> _readLocalSnapshot(String? userId) async {
     final groupDao = sl<GroupDao>();
     final memberDao = sl<GroupMemberDao>();
     final postDao = sl<PostDao>();
-    final syncService = sl<SyncService>();
-    final userId = _currentUserId;
 
+    final groupFuture = groupDao.getGroupById(widget.groupId);
+    final membersFuture = memberDao.getMembersForGroup(widget.groupId);
+    final postsFuture = postDao.getFeedPage(
+      pageSize: 80,
+      filterGroupId: widget.groupId,
+      currentUserId: userId,
+    );
+    final membershipFuture = userId == null
+        ? Future<GroupMemberModel?>.value()
+        : memberDao.getMembership(groupId: widget.groupId, userId: userId);
+
+    final results = await Future.wait<Object?>([
+      groupFuture,
+      membersFuture,
+      postsFuture,
+      membershipFuture,
+    ]);
+
+    return (
+      group: results[0] as GroupModel?,
+      members: results[1] as List<GroupMemberModel>,
+      posts: results[2] as List<PostModel>,
+      myMembership: results[3] as GroupMemberModel?,
+    );
+  }
+
+  void _applySnapshot(
+    ({
+      GroupModel? group,
+      GroupMemberModel? myMembership,
+      List<GroupMemberModel> members,
+      List<PostModel> posts,
+    }) snapshot, {
+    required bool loading,
+  }) {
+    setState(() {
+      _group = snapshot.group ?? _group;
+      _members = snapshot.members;
+      _posts = snapshot.posts;
+      _myMembership = snapshot.myMembership;
+      _loading = loading;
+    });
+  }
+
+  Future<void> _refreshRemoteThenLocal(String? userId) async {
+    if (_remoteRefreshing) return;
+    _remoteRefreshing = true;
+    final syncService = sl<SyncService>();
     try {
       await syncService.processPendingSync();
       if (userId != null && userId.isNotEmpty) {
@@ -84,28 +147,38 @@ class _GroupDetailScreenState extends State<GroupDetailScreen>
       debugPrint(
         '[GroupDetail] Remote refresh failed for group=${widget.groupId}: $error',
       );
+    } finally {
+      _remoteRefreshing = false;
     }
 
-    final group = await groupDao.getGroupById(widget.groupId);
-    final members = await memberDao.getMembersForGroup(widget.groupId);
-    final posts = await postDao.getFeedPage(
-      pageSize: 80,
-      filterGroupId: widget.groupId,
-      currentUserId: userId,
-    );
-    final myMembership = userId == null
-        ? null
-        : await memberDao.getMembership(
-            groupId: widget.groupId, userId: userId);
-
     if (!mounted) return;
-    setState(() {
-      _group = group;
-      _members = members;
-      _posts = posts;
-      _myMembership = myMembership;
-      _loading = false;
-    });
+    final snapshot = await _readLocalSnapshot(userId);
+    if (!mounted) return;
+    _applySnapshot(snapshot, loading: false);
+  }
+
+  Future<void> _load({
+    bool showLoading = false,
+    bool refreshRemote = false,
+    bool waitForRemote = false,
+  }) async {
+    final userId = _currentUserId;
+
+    if (showLoading && mounted) {
+      setState(() => _loading = true);
+    }
+
+    final snapshot = await _readLocalSnapshot(userId);
+    if (!mounted) return;
+    _applySnapshot(snapshot, loading: false);
+
+    if (!refreshRemote) return;
+    final remoteRefresh = _refreshRemoteThenLocal(userId);
+    if (waitForRemote) {
+      await remoteRefresh;
+    } else {
+      unawaited(remoteRefresh);
+    }
   }
 
   Future<void> _refreshGroupCount() async {
@@ -174,7 +247,7 @@ class _GroupDetailScreenState extends State<GroupDetailScreen>
       ),
     );
     if (updated != null) {
-      await _load();
+      await _load(refreshRemote: true);
     }
   }
 
@@ -194,7 +267,7 @@ class _GroupDetailScreenState extends State<GroupDetailScreen>
       ),
     );
     if (result == true) {
-      await _load();
+      await _load(refreshRemote: true);
     }
   }
 
@@ -381,8 +454,7 @@ class _GroupDetailScreenState extends State<GroupDetailScreen>
                               contentPadding: const EdgeInsets.symmetric(
                                 horizontal: 10,
                               ),
-                              controlAffinity:
-                                  ListTileControlAffinity.trailing,
+                              controlAffinity: ListTileControlAffinity.trailing,
                               title: Text(
                                 user.displayName ?? user.email,
                                 style: GoogleFonts.plusJakartaSans(
@@ -466,7 +538,7 @@ class _GroupDetailScreenState extends State<GroupDetailScreen>
       );
     }
     await syncService.processPendingSync();
-    await _load();
+    await _load(refreshRemote: true);
   }
 
   @override
@@ -636,7 +708,8 @@ class _GroupDetailScreenState extends State<GroupDetailScreen>
                     controller: _tabController,
                     children: [
                       RefreshIndicator(
-                        onRefresh: _load,
+                        onRefresh: () =>
+                            _load(refreshRemote: true, waitForRemote: true),
                         child: _posts.isEmpty
                             ? ListView(
                                 padding: const EdgeInsets.all(24),
@@ -684,8 +757,8 @@ class _GroupDetailScreenState extends State<GroupDetailScreen>
                                               BorderRadius.circular(14),
                                           border: Border.all(
                                             color: isDark
-                                                ? Colors.white.withValues(
-                                                    alpha: 0.15)
+                                                ? Colors.white
+                                                    .withValues(alpha: 0.15)
                                                 : AppColors.primary
                                                     .withValues(alpha: 0.10),
                                           ),
@@ -695,8 +768,7 @@ class _GroupDetailScreenState extends State<GroupDetailScreen>
                                               const EdgeInsets.all(14),
                                           title: Text(
                                             post.title,
-                                            style:
-                                                GoogleFonts.plusJakartaSans(
+                                            style: GoogleFonts.plusJakartaSans(
                                               fontWeight: FontWeight.w700,
                                             ),
                                           ),
@@ -774,8 +846,8 @@ class _GroupDetailScreenState extends State<GroupDetailScreen>
                                 begin: Alignment.topLeft,
                                 end: Alignment.bottomRight,
                               ),
-                              borderRadius: BorderRadius.circular(
-                                  AppDimensions.radiusLg),
+                              borderRadius:
+                                  BorderRadius.circular(AppDimensions.radiusLg),
                             ),
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
@@ -806,7 +878,8 @@ class _GroupDetailScreenState extends State<GroupDetailScreen>
                                     _StatPill(
                                         label:
                                             '${activeMembers.length} active members'),
-                                    _StatPill(label: '${_posts.length} projects'),
+                                    _StatPill(
+                                        label: '${_posts.length} projects'),
                                     _StatPill(
                                         label: group.isDissolved
                                             ? 'Dissolved'

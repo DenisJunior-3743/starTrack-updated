@@ -102,18 +102,11 @@ class _MessagesListScreenState extends State<MessagesListScreen> {
             fontWeight: FontWeight.w800,
             fontSize: 20,
             letterSpacing: -0.2,
-            color: isDark
-                ? AppColors.textPrimaryDark
-                : AppColors.textPrimaryLight,
+            color:
+                isDark ? AppColors.textPrimaryDark : AppColors.textPrimaryLight,
           ),
         ),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.edit_rounded),
-            onPressed: () => context.push(RouteNames.peers),
-            tooltip: 'New message',
-          ),
-        ],
+        actions: const [],
       ),
       body: Container(
         decoration: BoxDecoration(
@@ -169,7 +162,8 @@ class _MessagesListScreenState extends State<MessagesListScreen> {
                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
                   child: BlocBuilder<MessageCubit, MessageState>(
                     buildWhen: (prev, next) =>
-                        prev is ConversationsLoaded != next is ConversationsLoaded ||
+                        prev is ConversationsLoaded !=
+                            next is ConversationsLoaded ||
                         (prev is ConversationsLoaded &&
                             next is ConversationsLoaded &&
                             (prev.conversations != next.conversations ||
@@ -178,9 +172,10 @@ class _MessagesListScreenState extends State<MessagesListScreen> {
                       int chatCount = 0;
                       int requestCount = 0;
                       if (state is ConversationsLoaded) {
-                        chatCount = state.conversations
-                            .where((c) => c.unreadCount > 0)
-                            .length;
+                        chatCount = state.conversations.fold<int>(
+                          0,
+                          (total, c) => total + c.unreadCount,
+                        );
                         requestCount = state.requests
                             .where((r) =>
                                 r.isIncoming && r.receiverViewedAt == null)
@@ -188,8 +183,7 @@ class _MessagesListScreenState extends State<MessagesListScreen> {
                       }
                       return _InboxSegmentedControl(
                         value: _filter,
-                        onChanged: (value) =>
-                            setState(() => _filter = value),
+                        onChanged: (value) => setState(() => _filter = value),
                         chatCount: chatCount,
                         requestCount: requestCount,
                       );
@@ -222,7 +216,8 @@ class _MessagesListScreenState extends State<MessagesListScreen> {
                           : requests;
                       final visibleConvos = _filter == _InboxFilter.requests
                           ? const <ConversationSummary>[]
-                          : convos;
+                          : ([...convos]..sort((a, b) =>
+                              b.lastMessageAt.compareTo(a.lastMessageAt)));
 
                       if (visibleRequests.isEmpty && visibleConvos.isEmpty) {
                         return Center(
@@ -251,7 +246,7 @@ class _MessagesListScreenState extends State<MessagesListScreen> {
                             ...visibleRequests.map(
                               (request) => _RequestTile(
                                 request: request,
-                                onOpenPost: (request.postId?.isEmpty ?? true)
+                                onOpenPost: request.counterpartId.isEmpty
                                     ? null
                                     : () async {
                                         await context
@@ -260,8 +255,13 @@ class _MessagesListScreenState extends State<MessagesListScreen> {
                                               request.id,
                                             );
                                         if (!context.mounted) return;
-                                        await context
-                                            .push('/project/${request.postId}');
+                                        await context.push(
+                                          RouteNames.authorPortfolio
+                                              .replaceFirst(
+                                            ':userId',
+                                            request.counterpartId,
+                                          ),
+                                        );
                                       },
                                 onMessage: request.counterpartId.isEmpty
                                     ? null
@@ -276,8 +276,8 @@ class _MessagesListScreenState extends State<MessagesListScreen> {
                                             sl<AuthCubit>().currentUser?.id;
                                         if (currentUserId != null &&
                                             currentUserId.isNotEmpty) {
-                                          unawaited(sl<ActivityLogDao>()
-                                              .logAction(
+                                          unawaited(
+                                              sl<ActivityLogDao>().logAction(
                                             userId: currentUserId,
                                             action: 'start_chat',
                                             entityType: 'conversation',
@@ -461,28 +461,26 @@ class _InboxSegmentButton extends StatelessWidget {
                 color: labelColor,
               ),
             ),
-            if (count > 0) ...
-              [
-                const SizedBox(width: 5),
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: selected
-                        ? Colors.white.withValues(alpha: 0.28)
-                        : const Color(0xFF10B981),
-                    borderRadius: BorderRadius.circular(99),
-                  ),
-                  child: Text(
-                    count > 99 ? '99+' : '$count',
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 10,
-                      fontWeight: FontWeight.w800,
-                      color: selected ? Colors.white : Colors.white,
-                    ),
+            if (count > 0) ...[
+              const SizedBox(width: 5),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: selected
+                      ? Colors.white.withValues(alpha: 0.28)
+                      : const Color(0xFF10B981),
+                  borderRadius: BorderRadius.circular(99),
+                ),
+                child: Text(
+                  count > 99 ? '99+' : '$count',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w800,
+                    color: selected ? Colors.white : Colors.white,
                   ),
                 ),
-              ],
+              ),
+            ],
           ],
         ),
       ),
@@ -674,7 +672,7 @@ class _ConversationTile extends StatelessWidget {
   }
 }
 
-class _RequestTile extends StatelessWidget {
+class _RequestTile extends StatefulWidget {
   final CollaborationInboxItem request;
   final VoidCallback? onOpenPost;
   final VoidCallback? onMessage;
@@ -686,144 +684,360 @@ class _RequestTile extends StatelessWidget {
   });
 
   @override
+  State<_RequestTile> createState() => _RequestTileState();
+}
+
+class _RequestTileState extends State<_RequestTile> {
+  bool _expanded = false;
+
+  String _statusLabel(String status) {
+    switch (status.toLowerCase()) {
+      case 'accepted':
+        return 'Accepted';
+      case 'rejected':
+        return 'Declined';
+      case 'cancelled':
+        return 'Cancelled';
+      default:
+        return 'Pending';
+    }
+  }
+
+  Color _statusColor(String status) {
+    switch (status.toLowerCase()) {
+      case 'accepted':
+        return AppColors.success;
+      case 'rejected':
+        return AppColors.danger;
+      case 'cancelled':
+        return AppColors.warning;
+      default:
+        return AppColors.warning;
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final statusColor = switch (request.status) {
-      'accepted' => AppColors.success,
-      'rejected' || 'cancelled' => AppColors.danger,
-      _ => AppColors.warning,
-    };
-    final aiFitScore = request.aiFitScore;
+    final request = widget.request;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final primaryTextColor =
+        isDark ? AppColors.textPrimaryDark : AppColors.textPrimaryLight;
+    final secondaryColor =
+        isDark ? AppColors.textSecondaryDark : AppColors.textSecondaryLight;
+    final statusColor = _statusColor(request.status);
+    final statusLabel = _statusLabel(request.status);
+    final hasDetails =
+        request.postTitle.isNotEmpty || request.message.isNotEmpty;
 
     return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-      padding: const EdgeInsets.all(14),
+      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
       decoration: BoxDecoration(
         color: AppColors.surface(context),
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(AppDimensions.radiusLg),
         border: Border.all(color: AppColors.border(context)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.14 : 0.04),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
+          ),
+        ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              CircleAvatar(
-                radius: 22,
-                backgroundColor: AppColors.primaryTint10,
-                backgroundImage: request.counterpartPhotoUrl != null
-                    ? NetworkImage(request.counterpartPhotoUrl!)
-                    : null,
-                child: request.counterpartPhotoUrl == null
-                    ? Text(
-                        request.counterpartName.isNotEmpty
-                            ? request.counterpartName[0].toUpperCase()
-                            : '?',
-                        style: GoogleFonts.plusJakartaSans(
+          // ── Compact header ────────────────────────────────────────────────
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 12, 4, 12),
+            child: Row(
+              children: [
+                CircleAvatar(
+                  radius: 20,
+                  backgroundColor: AppColors.primaryTint10,
+                  backgroundImage: request.counterpartPhotoUrl != null
+                      ? NetworkImage(request.counterpartPhotoUrl!)
+                      : null,
+                  child: request.counterpartPhotoUrl == null
+                      ? Text(
+                          request.counterpartName.isNotEmpty
+                              ? request.counterpartName[0].toUpperCase()
+                              : '?',
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.primary,
+                          ),
+                        )
+                      : null,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        request.counterpartName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.spaceGrotesk(
+                          fontSize: 14,
                           fontWeight: FontWeight.w700,
-                          color: AppColors.primary,
+                          color: primaryTextColor,
+                          letterSpacing: -0.1,
                         ),
-                      )
-                    : null,
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      request.counterpartName,
-                      style: GoogleFonts.plusJakartaSans(
-                          fontSize: 15, fontWeight: FontWeight.w800),
+                      ),
+                      const SizedBox(height: 3),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: statusColor.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              statusLabel,
+                              style: GoogleFonts.plusJakartaSans(
+                                fontSize: 9,
+                                fontWeight: FontWeight.w800,
+                                color: statusColor,
+                                letterSpacing: 0.4,
+                              ),
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: (request.isIncoming
+                                      ? AppColors.primary
+                                      : secondaryColor)
+                                  .withValues(alpha: 0.10),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              request.isIncoming ? 'Incoming' : 'Sent',
+                              style: GoogleFonts.plusJakartaSans(
+                                fontSize: 9,
+                                fontWeight: FontWeight.w700,
+                                color: request.isIncoming
+                                    ? AppColors.primary
+                                    : secondaryColor,
+                                letterSpacing: 0.3,
+                              ),
+                            ),
+                          ),
+                          Text(
+                            _shortTime(request.createdAt),
+                            style: GoogleFonts.plusJakartaSans(
+                              fontSize: 10,
+                              color: secondaryColor,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                // Three-dot menu
+                PopupMenuButton<String>(
+                  icon: Icon(
+                    Icons.more_vert_rounded,
+                    size: 20,
+                    color: secondaryColor,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius:
+                        BorderRadius.circular(AppDimensions.radiusMd),
+                  ),
+                  onSelected: (value) {
+                    switch (value) {
+                      case 'message':
+                        widget.onMessage?.call();
+                        break;
+                      case 'post':
+                        widget.onOpenPost?.call();
+                        break;
+                    }
+                  },
+                  itemBuilder: (_) => [
+                    PopupMenuItem(
+                      value: 'message',
+                      child: Row(
+                        children: [
+                          const Icon(Icons.chat_bubble_outline_rounded,
+                              size: 16, color: AppColors.primary),
+                          const SizedBox(width: 10),
+                          Text('Message',
+                              style: GoogleFonts.plusJakartaSans(
+                                  fontWeight: FontWeight.w600)),
+                        ],
+                      ),
                     ),
+                    PopupMenuItem(
+                      value: 'post',
+                      child: Row(
+                        children: [
+                          const Icon(Icons.open_in_new_rounded,
+                              size: 16, color: AppColors.primary),
+                          const SizedBox(width: 10),
+                          Text('Open Post',
+                              style: GoogleFonts.plusJakartaSans(
+                                  fontWeight: FontWeight.w600)),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+
+          // ── Collapsible details ───────────────────────────────────────────
+          if (hasDetails) ...[
+            InkWell(
+              onTap: () => setState(() => _expanded = !_expanded),
+              borderRadius: BorderRadius.only(
+                bottomLeft:
+                    Radius.circular(_expanded ? 0 : AppDimensions.radiusLg),
+                bottomRight:
+                    Radius.circular(_expanded ? 0 : AppDimensions.radiusLg),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    AnimatedRotation(
+                      turns: _expanded ? 0.5 : 0.0,
+                      duration: const Duration(milliseconds: 220),
+                      child: const Icon(
+                        Icons.keyboard_arrow_down_rounded,
+                        size: 16,
+                        color: AppColors.primary,
+                      ),
+                    ),
+                    const SizedBox(width: 4),
                     Text(
-                      request.isIncoming
-                          ? 'Sent you a collaboration request'
-                          : 'You requested collaboration',
+                      _expanded ? 'Hide details' : 'Request details',
                       style: GoogleFonts.plusJakartaSans(
                         fontSize: 11,
-                        color: AppColors.textSecondaryLight,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.primary,
                       ),
                     ),
                   ],
                 ),
               ),
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                decoration: BoxDecoration(
-                  color: statusColor.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(AppDimensions.radiusFull),
-                ),
-                child: Text(
-                  request.status.toUpperCase(),
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w700,
-                    color: statusColor,
-                  ),
-                ),
+            ),
+            AnimatedSize(
+              duration: const Duration(milliseconds: 260),
+              curve: Curves.easeInOut,
+              alignment: Alignment.topCenter,
+              child: _expanded
+                  ? Container(
+                      width: double.infinity,
+                      decoration: BoxDecoration(
+                        color: isDark
+                            ? Colors.white.withValues(alpha: 0.03)
+                            : AppColors.primary.withValues(alpha: 0.025),
+                        borderRadius: const BorderRadius.only(
+                          bottomLeft:
+                              Radius.circular(AppDimensions.radiusLg),
+                          bottomRight:
+                              Radius.circular(AppDimensions.radiusLg),
+                        ),
+                        border: Border(
+                          top: BorderSide(color: AppColors.border(context)),
+                        ),
+                      ),
+                      padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (request.postTitle.isNotEmpty)
+                            _MsgDetailRow(
+                              label: 'Project',
+                              value: request.postTitle,
+                              primaryTextColor: primaryTextColor,
+                              secondaryColor: secondaryColor,
+                              labelColor: AppColors.primary,
+                            ),
+                          if (request.message.isNotEmpty)
+                            _MsgDetailRow(
+                              label: 'Message',
+                              value: request.message,
+                              primaryTextColor: primaryTextColor,
+                              secondaryColor: secondaryColor,
+                              labelColor: secondaryColor,
+                            ),
+                          if (request.isIncoming &&
+                              request.aiFitScore != null) ...[
+                            const SizedBox(height: 4),
+                            _RequestFitPanel(request: request),
+                          ],
+                        ],
+                      ),
+                    )
+                  : const SizedBox.shrink(),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _MsgDetailRow extends StatelessWidget {
+  final String label;
+  final String value;
+  final Color primaryTextColor;
+  final Color secondaryColor;
+  final Color labelColor;
+
+  const _MsgDetailRow({
+    required this.label,
+    required this.value,
+    required this.primaryTextColor,
+    required this.secondaryColor,
+    required this.labelColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 60,
+            child: Text(
+              label,
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 10,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.4,
+                color: labelColor,
               ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Text(
-            'PROJECT',
-            style: GoogleFonts.plusJakartaSans(
-              fontSize: 10,
-              fontWeight: FontWeight.w700,
-              color: AppColors.textSecondaryLight,
-              letterSpacing: 0.6,
             ),
           ),
-          const SizedBox(height: 4),
-          Text(
-            request.postTitle,
-            style: GoogleFonts.plusJakartaSans(
-              fontSize: 14,
-              fontWeight: FontWeight.w700,
-              color: AppColors.textPrimary(context),
-            ),
-          ),
-          if (request.message.isNotEmpty) ...[
-            const SizedBox(height: 6),
-            Text(
-              request.message,
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              value,
+              maxLines: 4,
+              overflow: TextOverflow.ellipsis,
               style: GoogleFonts.plusJakartaSans(
                 fontSize: 12,
-                color: AppColors.textSecondaryLight,
+                fontWeight: FontWeight.w500,
+                color: primaryTextColor,
                 height: 1.4,
               ),
-            ),
-          ],
-          if (request.isIncoming && aiFitScore != null) ...[
-            const SizedBox(height: 12),
-            _RequestFitPanel(request: request),
-          ],
-          const SizedBox(height: 12),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: [
-              _ActionIconButton(
-                icon: Icons.open_in_new_rounded,
-                tooltip: 'Open post',
-                onTap: onOpenPost,
-              ),
-              const SizedBox(width: 8),
-              _ActionIconButton(
-                icon: Icons.chat_bubble_outline_rounded,
-                tooltip: 'Message',
-                onTap: onMessage,
-                filled: true,
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Align(
-            alignment: Alignment.centerRight,
-            child: Text(
-              timeago.format(request.createdAt, allowFromNow: true),
-              style: GoogleFonts.plusJakartaSans(
-                  fontSize: 10, color: AppColors.textSecondaryLight),
             ),
           ),
         ],
@@ -832,46 +1046,22 @@ class _RequestTile extends StatelessWidget {
   }
 }
 
-class _ActionIconButton extends StatelessWidget {
-  final IconData icon;
-  final String tooltip;
-  final VoidCallback? onTap;
-  final bool filled;
-
-  const _ActionIconButton({
-    required this.icon,
-    required this.tooltip,
-    this.onTap,
-    this.filled = false,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    const green = Color(0xFF10B981);
-    return Tooltip(
-      message: tooltip,
-      child: Material(
-        color: filled ? green : Colors.transparent,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-          side: filled ? BorderSide.none : const BorderSide(color: green),
-        ),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(12),
-          onTap: onTap,
-          child: SizedBox(
-            width: 38,
-            height: 38,
-            child: Icon(
-              icon,
-              size: 18,
-              color: filled ? Colors.white : green,
-            ),
-          ),
-        ),
-      ),
-    );
+String _shortTime(DateTime time) {
+  final diff = DateTime.now().difference(time).abs();
+  if (diff.inSeconds < 60) return 'just now';
+  if (diff.inMinutes < 60) {
+    return diff.inMinutes == 1 ? '1 min ago' : '${diff.inMinutes} mins ago';
   }
+  if (diff.inHours < 24) {
+    return diff.inHours == 1 ? '1 hr ago' : '${diff.inHours} hrs ago';
+  }
+  if (diff.inDays < 30) {
+    return diff.inDays == 1 ? '1 day ago' : '${diff.inDays} days ago';
+  }
+  final months = (diff.inDays / 30).floor();
+  if (months < 12) return months == 1 ? '1 mo ago' : '$months mo ago';
+  final years = (diff.inDays / 365).floor();
+  return years == 1 ? '1 yr ago' : '$years yrs ago';
 }
 
 class _GlowBlob extends StatelessWidget {

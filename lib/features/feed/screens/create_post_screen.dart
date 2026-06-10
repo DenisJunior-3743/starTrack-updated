@@ -18,6 +18,7 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter/services.dart';
@@ -44,10 +45,11 @@ import '../../../data/models/post_model.dart';
 import '../../../data/models/user_model.dart';
 import '../../../data/remote/cloudinary_service.dart';
 import '../../../data/remote/firestore_service.dart';
-import '../../../data/remote/openai_service.dart';
+import '../../../data/remote/project_validation_service.dart';
 import '../../../data/remote/sync_service.dart';
 import '../../auth/bloc/auth_cubit.dart';
 import '../../shared/hci_components/st_form_widgets.dart';
+import '../../shared/media/startrack_image_editor.dart';
 import '../bloc/feed_cubit.dart';
 import 'my_projects_screen.dart';
 
@@ -76,6 +78,10 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
   final _qualificationsCtrl = TextEditingController();
   final _deadlineCtrl = TextEditingController();
   final _youtubeCtrl = TextEditingController();
+  final _ownershipContributionCtrl = TextEditingController();
+  final _ownershipEvidenceCtrl = TextEditingController();
+  final _originalitySourcesCtrl = TextEditingController();
+  final _contentValidationCtrl = TextEditingController();
 
   String _category = 'Innovation';
   String? _faculty = 'Computing and Informatics';
@@ -84,6 +90,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
   PostVisibility _visibility = PostVisibility.public;
   List<String> _tags = [];
   final List<_UploadItem> _uploads = [];
+  final List<_EvidenceAttachment> _ownershipEvidenceFiles = [];
   List<_LinkItem> _linkItems = [];
   String _qualifications = '';
   DateTime? _deadline;
@@ -93,12 +100,24 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
   final _uuid = const Uuid();
 
   bool get _isEditing => widget.existingPost != null;
+  bool get _isLecturerAuthor => sl<AuthCubit>().currentUser?.isLecturer == true;
   bool get _isGroupProject =>
       (widget.groupId?.isNotEmpty ?? false) ||
       widget.existingPost?.groupId != null;
 
   static const int _maxFileSizeBytes = 50 * 1024 * 1024;
   static const int _maxImageSizeBytes = 1536 * 1024; // 1.5 MB
+  static const String _ownershipContributionQuestion =
+      'What did you personally build or contribute?';
+  static const String _ownershipEvidenceQuestion =
+      'What evidence proves this work belongs to you or your team?';
+  static const String _ownershipEvidenceFilesQuestion =
+      'Uploaded ownership evidence files (AI-readable links)';
+  static const String _originalitySourcesQuestion =
+      'Which sources, libraries, datasets, or tutorials did you use?';
+  static const String _contentValidationQuestion =
+      'How have you checked that this project is accurate, safe, and not copied?';
+  static const _directPostSyncTimeout = Duration(seconds: 8);
 
   static const _categories = [
     'Innovation',
@@ -121,14 +140,21 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
     ('advert', 'Advert', Icons.campaign_outlined),
   ];
 
+  List<(String, String, IconData)> get _availableTypes => _isLecturerAuthor
+      ? const [('opportunity', 'Opportunity', Icons.work_outline_rounded)]
+      : _types;
+
   @override
   void initState() {
     super.initState();
     _qualificationsCtrl
         .addListener(() => _qualifications = _qualificationsCtrl.text);
     _seedFromExistingPost();
+    if (!_isEditing && _isLecturerAuthor) {
+      _type = 'opportunity';
+    }
     if (_isGroupProject) {
-      _type = 'project';
+      _type = _isLecturerAuthor ? 'opportunity' : 'project';
       _visibility = PostVisibility.public;
     }
   }
@@ -140,6 +166,10 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
     _qualificationsCtrl.dispose();
     _deadlineCtrl.dispose();
     _youtubeCtrl.dispose();
+    _ownershipContributionCtrl.dispose();
+    _ownershipEvidenceCtrl.dispose();
+    _originalitySourcesCtrl.dispose();
+    _contentValidationCtrl.dispose();
     super.dispose();
   }
 
@@ -164,6 +194,17 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
     _qualifications = post.areaOfExpertise ??
         (post.skillsUsed.isNotEmpty ? post.skillsUsed.join(', ') : '');
     _qualificationsCtrl.text = _qualifications;
+    _ownershipContributionCtrl.text =
+        post.ownershipAnswers[_ownershipContributionQuestion] ?? '';
+    _ownershipEvidenceCtrl.text =
+        post.ownershipAnswers[_ownershipEvidenceQuestion] ?? '';
+    _ownershipEvidenceFiles.addAll(_evidenceAttachmentsFromAnswer(
+      post.ownershipAnswers[_ownershipEvidenceFilesQuestion],
+    ));
+    _originalitySourcesCtrl.text =
+        post.contentValidationAnswers[_originalitySourcesQuestion] ?? '';
+    _contentValidationCtrl.text =
+        post.contentValidationAnswers[_contentValidationQuestion] ?? '';
     _deadline = post.opportunityDeadline;
     // Seed multi-faculty selection for opportunities and adverts.
     if ((_type == 'opportunity' || _type == 'advert') && _faculty != null) {
@@ -213,6 +254,28 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
     return tokens.join(', ');
   }
 
+  Map<String, String> _projectOwnershipAnswers({
+    List<String>? evidenceAttachmentLines,
+  }) {
+    if (_type != 'project') return const {};
+    final attachmentLines = evidenceAttachmentLines ??
+        _ownershipEvidenceFiles.map(_evidenceLineForAttachment).toList();
+    return {
+      _ownershipContributionQuestion: _ownershipContributionCtrl.text.trim(),
+      _ownershipEvidenceQuestion: _ownershipEvidenceCtrl.text.trim(),
+      if (attachmentLines.isNotEmpty)
+        _ownershipEvidenceFilesQuestion: attachmentLines.join('\n'),
+    }..removeWhere((_, value) => value.isEmpty);
+  }
+
+  Map<String, String> _projectContentValidationAnswers() {
+    if (_type != 'project') return const {};
+    return {
+      _originalitySourcesQuestion: _originalitySourcesCtrl.text.trim(),
+      _contentValidationQuestion: _contentValidationCtrl.text.trim(),
+    }..removeWhere((_, value) => value.isEmpty);
+  }
+
   Future<void> _pickMedia() async {
     await showModalBottomSheet<void>(
       context: context,
@@ -221,18 +284,34 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
           children: [
             ListTile(
               leading: const Icon(Icons.photo_library_outlined),
-              title: const Text('Select Photos'),
+              title: const Text('Select photos'),
               onTap: () {
                 Navigator.of(ctx).pop();
                 _pickPhotos();
               },
             ),
             ListTile(
+              leading: const Icon(Icons.photo_camera_outlined),
+              title: const Text('Take photo'),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                _takePhoto();
+              },
+            ),
+            ListTile(
               leading: const Icon(Icons.videocam_outlined),
-              title: const Text('Select Video'),
+              title: const Text('Select video'),
               onTap: () {
                 Navigator.of(ctx).pop();
                 _pickVideo();
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.videocam_rounded),
+              title: const Text('Record video'),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                _recordVideo();
               },
             ),
           ],
@@ -245,9 +324,26 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
     try {
       final files = await _imagePicker.pickMultiImage(imageQuality: 80);
       if (files.isEmpty) return;
-      await _addPickedFiles(files, isVideo: false);
+      await _addPickedImages(files);
     } on PlatformException {
       await _pickSinglePhotoFallback();
+    }
+  }
+
+  Future<void> _takePhoto() async {
+    try {
+      final edited = await StarTrackImageEditor.pickAndEditImage(
+        context,
+        source: ImageSource.camera,
+        picker: _imagePicker,
+        maxWidth: 1600,
+        folder: 'pending_uploads',
+      );
+      if (edited == null || !mounted) return;
+      await _addPreparedImageFiles([edited]);
+    } catch (error) {
+      debugPrint('[CreatePost] Camera editor failed: $error');
+      _showPickerMessage('Could not open camera editor.');
     }
   }
 
@@ -264,6 +360,15 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
     }
   }
 
+  Future<void> _recordVideo() async {
+    final file = await _imagePicker.pickVideo(
+      source: ImageSource.camera,
+      maxDuration: const Duration(minutes: 2),
+    );
+    if (file == null) return;
+    await _addPickedFiles([file], isVideo: true);
+  }
+
   Future<void> _pickSinglePhotoFallback() async {
     final file = await _imagePicker.pickImage(
       source: ImageSource.gallery,
@@ -271,10 +376,79 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
     );
     if (file == null) return;
 
-    await _addPickedFiles([file], isVideo: false);
+    await _addPickedImages([file]);
     _showPickerMessage(
       'Multi-photo selection is not supported on this device. Picked one photo instead.',
     );
+  }
+
+  Future<void> _addPickedImages(List<XFile> files) async {
+    final supported = <XFile>[];
+    final unsupported = <String>[];
+    for (final file in files) {
+      if (_isUnsupportedImageFormat(file.name)) {
+        unsupported.add(file.name);
+      } else {
+        supported.add(file);
+      }
+    }
+
+    if (unsupported.isNotEmpty && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '${unsupported.length} image(s) use HEIC/HEIF, which this build cannot preview. Use JPG or PNG instead.',
+          ),
+          backgroundColor: AppColors.warning,
+        ),
+      );
+    }
+
+    final edited = await StarTrackImageEditor.editPickedImages(
+      context,
+      supported,
+      folder: 'pending_uploads',
+    );
+    if (edited.isEmpty) return;
+    await _addPreparedImageFiles(edited);
+  }
+
+  Future<void> _addPreparedImageFiles(List<File> files) async {
+    final items = <_UploadItem>[];
+    final rejected = <String>[];
+
+    for (final local in files) {
+      final fileName = local.path.split(Platform.pathSeparator).last;
+      final fileSize = await local.length();
+      if (fileSize > _maxImageSizeBytes) {
+        rejected.add(fileName);
+        continue;
+      }
+      items.add(_UploadItem(
+        id: _uuid.v4(),
+        file: local,
+        source: local.path,
+        name: fileName,
+        progress: 0,
+        isVideo: false,
+      ));
+    }
+
+    if (!mounted) return;
+    if (items.isNotEmpty) {
+      setState(() => _uploads.addAll(items));
+      unawaited(_startImmediateUploads(items));
+    }
+    if (rejected.isNotEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '${rejected.length} edited image(s) exceeded 1.5MB and were skipped.',
+          ),
+          backgroundColor: AppColors.warning,
+        ),
+      );
+    }
   }
 
   Future<void> _pickVideoWithImagePickerFallback() async {
@@ -440,6 +614,278 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
     }
   }
 
+  Future<File?> _persistEvidenceFile(PlatformFile picked) async {
+    try {
+      final sourcePath = picked.path;
+      if (sourcePath == null || sourcePath.isEmpty) {
+        return null;
+      }
+
+      final supportDir = await getApplicationSupportDirectory();
+      final uploadDir = Directory('${supportDir.path}/pending_evidence');
+      if (!await uploadDir.exists()) {
+        await uploadDir.create(recursive: true);
+      }
+
+      final originalName =
+          picked.name.trim().isNotEmpty ? picked.name.trim() : _uuid.v4();
+      final sanitizedName =
+          originalName.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+      final targetPath = '${uploadDir.path}/${_uuid.v4()}_$sanitizedName';
+
+      final sourceFile = File(sourcePath);
+      if (await sourceFile.exists()) {
+        return sourceFile.copy(targetPath);
+      }
+
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<File?> _persistEvidenceXFile(XFile picked) async {
+    try {
+      final sourcePath = picked.path;
+      if (sourcePath.isEmpty) {
+        return null;
+      }
+
+      final supportDir = await getApplicationSupportDirectory();
+      final uploadDir = Directory('${supportDir.path}/pending_evidence');
+      if (!await uploadDir.exists()) {
+        await uploadDir.create(recursive: true);
+      }
+
+      final originalName =
+          picked.name.trim().isNotEmpty ? picked.name.trim() : _uuid.v4();
+      final sanitizedName =
+          originalName.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+      final targetPath = '${uploadDir.path}/${_uuid.v4()}_$sanitizedName';
+
+      final sourceFile = File(sourcePath);
+      if (await sourceFile.exists()) {
+        return sourceFile.copy(targetPath);
+      }
+
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _pickEvidenceImages() async {
+    final picked = await _imagePicker.pickMultiImage(imageQuality: 88);
+    if (picked.isEmpty) return;
+
+    var rejectedCount = 0;
+    final added = <_EvidenceAttachment>[];
+    for (final image in picked) {
+      final sourceFile = File(image.path);
+      final size = await sourceFile.exists() ? await sourceFile.length() : 0;
+      if (size <= 0 || size > _maxFileSizeBytes) {
+        rejectedCount++;
+        continue;
+      }
+      final file = await _persistEvidenceXFile(image);
+      if (file == null || !await file.exists()) {
+        rejectedCount++;
+        continue;
+      }
+      added.add(_EvidenceAttachment(
+        id: _uuid.v4(),
+        file: file,
+        source: file.path,
+        name: image.name.trim().isNotEmpty
+            ? image.name.trim()
+            : _displayNameForMediaSource(file.path),
+        progress: 0,
+      ));
+    }
+
+    if (added.isNotEmpty && mounted) {
+      setState(() => _ownershipEvidenceFiles.addAll(added));
+    }
+    if (rejectedCount > 0 && mounted) {
+      _showEvidenceRejectedSnack(rejectedCount);
+    }
+  }
+
+  Future<void> _pickEvidenceDocument() async {
+    try {
+      final result = await FilePicker.platform.pickFiles(
+        allowMultiple: true,
+        withData: false,
+        type: FileType.custom,
+        allowedExtensions: const [
+          'pdf',
+          'doc',
+          'docx',
+          'txt',
+          'md',
+          'csv',
+          'xls',
+          'xlsx',
+          'ppt',
+          'pptx',
+        ],
+      );
+      if (result == null || result.files.isEmpty) return;
+
+      var rejectedCount = 0;
+      final added = <_EvidenceAttachment>[];
+      for (final picked in result.files) {
+        if (picked.size > _maxFileSizeBytes) {
+          rejectedCount++;
+          continue;
+        }
+
+        final file = await _persistEvidenceFile(picked);
+        if (file == null || !await file.exists()) {
+          rejectedCount++;
+          continue;
+        }
+
+        added.add(_EvidenceAttachment(
+          id: _uuid.v4(),
+          file: file,
+          source: file.path,
+          name: picked.name.trim().isNotEmpty
+              ? picked.name.trim()
+              : _displayNameForMediaSource(file.path),
+          progress: 0,
+        ));
+      }
+
+      if (added.isNotEmpty && mounted) {
+        setState(() => _ownershipEvidenceFiles.addAll(added));
+      }
+      if (rejectedCount > 0 && mounted) {
+        _showEvidenceRejectedSnack(rejectedCount);
+      }
+    } on PlatformException catch (error) {
+      debugPrint('[CreatePost] Evidence document picker failed: $error');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content:
+                Text('Could not open document picker. Try an image or PDF.'),
+            backgroundColor: AppColors.warning,
+          ),
+        );
+      }
+    } catch (error) {
+      debugPrint('[CreatePost] Evidence document picker failed: $error');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Could not attach that document. Try another file.'),
+            backgroundColor: AppColors.warning,
+          ),
+        );
+      }
+    }
+  }
+
+  void _showEvidenceRejectedSnack(int rejectedCount) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          '$rejectedCount evidence file(s) could not be prepared or exceeded 50MB and were skipped.',
+        ),
+        backgroundColor: AppColors.warning,
+      ),
+    );
+  }
+
+  Future<List<_EvidenceAttachment>> _pickOwnershipEvidenceFiles() async {
+    if (!mounted) {
+      return List.unmodifiable(_ownershipEvidenceFiles);
+    }
+
+    Future<void> selectionFuture = Future.value();
+
+    await showModalBottomSheet<void>(
+      context: context,
+      useRootNavigator: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (sheetContext) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 14, 20, 22),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 38,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: AppColors.border(context),
+                    borderRadius: BorderRadius.circular(99),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Text(
+                'Attach ownership evidence',
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 14),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading:
+                    const Icon(Icons.image_rounded, color: Color(0xFF2563EB)),
+                title: Text(
+                  'Photos or screenshots',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                subtitle: const Text('Use gallery images as visual proof'),
+                onTap: () {
+                  selectionFuture = _pickEvidenceImages();
+                  Navigator.of(sheetContext).pop();
+                },
+              ),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.description_rounded,
+                    color: Color(0xFF16A34A)),
+                title: Text(
+                  'PDF or document',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                subtitle: const Text('PDF, Word, text, spreadsheet, or slides'),
+                onTap: () {
+                  selectionFuture = _pickEvidenceDocument();
+                  Navigator.of(sheetContext).pop();
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await selectionFuture;
+
+    return List.unmodifiable(_ownershipEvidenceFiles);
+  }
+
+  List<_EvidenceAttachment> _removeOwnershipEvidenceFile(String id) {
+    if (!mounted) return List.unmodifiable(_ownershipEvidenceFiles);
+    setState(
+        () => _ownershipEvidenceFiles.removeWhere((item) => item.id == id));
+    return List.unmodifiable(_ownershipEvidenceFiles);
+  }
+
   Future<UserModel?> _resolvePublishingUser() async {
     // Primary: global AuthCubit state (set after login / registration).
     final fromCubit = sl<AuthCubit>().currentUser;
@@ -512,6 +958,50 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
     });
   }
 
+  void _setEvidenceUploadProgress(
+    String id,
+    double progress, {
+    String? source,
+    File? file,
+  }) {
+    if (!mounted) return;
+    setState(() {
+      final index =
+          _ownershipEvidenceFiles.indexWhere((upload) => upload.id == id);
+      if (index < 0) return;
+      final current = _ownershipEvidenceFiles[index];
+      _ownershipEvidenceFiles[index] = current.copyWith(
+        progress: progress.clamp(0.0, 1.0),
+        source: source,
+        file: file,
+      );
+    });
+  }
+
+  void _setEvidenceUploadState(
+    String id, {
+    bool? isUploading,
+    bool? uploadFailed,
+    bool? uploadedRemotely,
+    double? progress,
+    String? source,
+  }) {
+    if (!mounted) return;
+    setState(() {
+      final index =
+          _ownershipEvidenceFiles.indexWhere((upload) => upload.id == id);
+      if (index < 0) return;
+      final current = _ownershipEvidenceFiles[index];
+      _ownershipEvidenceFiles[index] = current.copyWith(
+        isUploading: isUploading,
+        uploadFailed: uploadFailed,
+        uploadedRemotely: uploadedRemotely,
+        progress: progress,
+        source: source,
+      );
+    });
+  }
+
   Future<List<String>> _resolveMediaUrlsForPublish({
     required bool wasOffline,
   }) async {
@@ -567,8 +1057,133 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
     return resolvedUrls;
   }
 
+  Future<List<String>> _resolveEvidenceAttachmentsForPublish({
+    required bool wasOffline,
+  }) async {
+    if (_type != 'project' || _ownershipEvidenceFiles.isEmpty) {
+      return const [];
+    }
+    if (wasOffline || !sl<CloudinaryService>().isConfigured) {
+      return _ownershipEvidenceFiles.map(_evidenceLineForAttachment).toList();
+    }
+
+    final cloudinary = sl<CloudinaryService>();
+    final resolvedLines = <String>[];
+
+    for (final attachment in _ownershipEvidenceFiles) {
+      if (attachment.uploadedRemotely || !attachment.hasLocalFile) {
+        _setEvidenceUploadProgress(attachment.id, 1.0);
+        resolvedLines.add(_evidenceLineForAttachment(attachment));
+        continue;
+      }
+
+      final localPath = attachment.file?.path ??
+          (attachment.source.startsWith('file://')
+              ? Uri.parse(attachment.source).toFilePath()
+              : attachment.source);
+      final localFile = File(localPath);
+      if (!await localFile.exists()) {
+        resolvedLines.add(_evidenceLineForAttachment(attachment));
+        continue;
+      }
+
+      try {
+        _setEvidenceUploadState(
+          attachment.id,
+          isUploading: true,
+          uploadFailed: false,
+        );
+        final remoteUrl = await cloudinary.uploadFile(
+          localFile,
+          folder: 'startrack/ownership_evidence',
+          onProgress: (progress) =>
+              _setEvidenceUploadProgress(attachment.id, progress),
+        );
+        _setEvidenceUploadState(
+          attachment.id,
+          isUploading: false,
+          uploadFailed: false,
+          uploadedRemotely: true,
+          progress: 1.0,
+          source: remoteUrl,
+        );
+        resolvedLines.add('${attachment.name}: $remoteUrl');
+      } catch (error) {
+        debugPrint(
+          '[CreatePost] Evidence upload failed for ${attachment.name}: $error',
+        );
+        _setEvidenceUploadState(
+          attachment.id,
+          isUploading: false,
+          uploadFailed: true,
+          progress: 0.0,
+        );
+        resolvedLines.add(_evidenceLineForAttachment(attachment));
+      }
+    }
+
+    return resolvedLines;
+  }
+
+  // Intercepts publish for new student projects — shows the validation modal flow.
+  // For edits, lecturers, or non-project types, goes straight to _publish().
+  void _handlePublishTap() {
+    if (_type != 'project' || _isEditing || _isLecturerAuthor) {
+      _publish();
+      return;
+    }
+    if (!_formKey.currentState!.validate()) return;
+    _showValidationInfoSheet();
+  }
+
+  void _showValidationInfoSheet() {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => _ValidationInfoSheet(
+        onContinue: () {
+          Navigator.of(ctx).pop();
+          _showValidationQuestionsSheet();
+        },
+      ),
+    );
+  }
+
+  void _showValidationQuestionsSheet() {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => _ValidationQuestionsSheet(
+        contributionCtrl: _ownershipContributionCtrl,
+        evidenceCtrl: _ownershipEvidenceCtrl,
+        sourcesCtrl: _originalitySourcesCtrl,
+        validationCtrl: _contentValidationCtrl,
+        evidenceAttachments: _ownershipEvidenceFiles,
+        onPickEvidenceFiles: _pickOwnershipEvidenceFiles,
+        onRemoveEvidenceFile: _removeOwnershipEvidenceFile,
+        onSubmit: () {
+          Navigator.of(ctx).pop();
+          _publish();
+        },
+      ),
+    );
+  }
+
   Future<void> _publish() async {
     if (!_formKey.currentState!.validate()) return;
+    if (_isLecturerAuthor && _type != 'opportunity') {
+      setState(() => _type = 'opportunity');
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Lecturer accounts can publish opportunities only.'),
+        ),
+      );
+      return;
+    }
     final feedCubit = context.read<FeedCubit>();
     final messenger = ScaffoldMessenger.of(context);
     final publishingUser = await _resolvePublishingUser();
@@ -607,6 +1222,8 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
 
     final wasOffline = await _isOffline();
     final mediaUrls = await _resolveMediaUrlsForPublish(wasOffline: wasOffline);
+    final evidenceAttachmentLines =
+        await _resolveEvidenceAttachmentsForPublish(wasOffline: wasOffline);
     final now = DateTime.now();
     final normalizedTags = _normalizeSkillTokens(_tags);
     final normalizedOpportunitySkills =
@@ -623,16 +1240,20 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
             .contains(_FacultyMultiSelect.allFacultiesLabel)
         ? _FacultyMultiSelect.allFacultiesLabel
         : (_selectedFaculties.isEmpty ? null : _selectedFaculties.join(', '));
+    final ownershipAnswers = _projectOwnershipAnswers(
+      evidenceAttachmentLines: evidenceAttachmentLines,
+    );
+    final contentValidationAnswers = _projectContentValidationAnswers();
     // Only newly created project/advert posts by students need moderation.
     // For edits, preserve the previous moderation state so users see updates immediately.
     final requiresModeration = !_isEditing &&
-      publishingUser.role == UserRole.student &&
-      (_type == 'project' || _type == 'advert');
+        publishingUser.role == UserRole.student &&
+        (_type == 'project' || _type == 'advert');
     final moderationStatus = _isEditing
-      ? (widget.existingPost?.moderationStatus ?? ModerationStatus.approved)
-      : (requiresModeration
-        ? ModerationStatus.pending
-        : ModerationStatus.approved);
+        ? (widget.existingPost?.moderationStatus ?? ModerationStatus.approved)
+        : (requiresModeration
+            ? ModerationStatus.pending
+            : ModerationStatus.approved);
 
     var post = widget.existingPost?.copyWith(
           authorId: publishingUser.id,
@@ -661,6 +1282,8 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
           externalLinks: _linkItems
               .map((l) => {'url': l.url, 'description': l.description})
               .toList(),
+          ownershipAnswers: ownershipAnswers,
+          contentValidationAnswers: contentValidationAnswers,
           areaOfExpertise: normalizedAreaOfExpertise,
           opportunityDeadline:
               (_type == 'opportunity' || _type == 'advert') ? _deadline : null,
@@ -693,6 +1316,8 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
           externalLinks: _linkItems
               .map((l) => {'url': l.url, 'description': l.description})
               .toList(),
+          ownershipAnswers: ownershipAnswers,
+          contentValidationAnswers: contentValidationAnswers,
           areaOfExpertise: normalizedAreaOfExpertise,
           opportunityDeadline:
               (_type == 'opportunity' || _type == 'advert') ? _deadline : null,
@@ -701,7 +1326,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
         );
 
     if (!_isEditing && requiresModeration && _type == 'project') {
-      post = await _applyAiProjectApproval(post);
+      post = await _applyProjectValidation(post);
     }
 
     await _cacheUploadedImages(mediaUrls);
@@ -715,11 +1340,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
 
     messenger.showSnackBar(
       SnackBar(
-        content: Text(
-          wasOffline && _uploads.any((upload) => upload.hasLocalFile)
-              ? 'You are offline. Your post is saved on this device and will upload automatically when network returns.'
-              : result.message,
-        ),
+        content: Text(_publishMessageFor(post, result, wasOffline)),
         backgroundColor:
             result.syncedRemotely ? AppColors.success : AppColors.warning,
       ),
@@ -731,22 +1352,31 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
     }
   }
 
-  Future<PostModel> _applyAiProjectApproval(PostModel post) async {
-    try {
-      final result = await sl<OpenAiService>().validateProjectPost(
-        post: post.toJson(),
-      );
-      final decision = (result?['decision'] ?? '').toString().toLowerCase();
-      if (decision == 'approve') {
-        return post.copyWith(moderationStatus: ModerationStatus.approved);
-      }
-      if (decision == 'reject') {
-        return post.copyWith(moderationStatus: ModerationStatus.rejected);
-      }
-    } catch (_) {
-      // Keep manual moderation as the safe fallback when local AI is unavailable.
+  String _publishMessageFor(
+    PostModel post,
+    PublishPostResult result,
+    bool wasOffline,
+  ) {
+    if (wasOffline && _uploads.any((upload) => upload.hasLocalFile)) {
+      return 'You are offline. Your post is saved on this device and will upload automatically when network returns.';
     }
-    return post;
+    if (post.type == 'project' && !_isEditing) {
+      switch (post.moderationStatus) {
+        case ModerationStatus.approved:
+          return result.syncedRemotely
+              ? 'AI validated this project and published it.'
+              : 'AI validated this project locally. Remote sync will finish when available.';
+        case ModerationStatus.rejected:
+          return 'AI rejected this project. Admins can still review it from moderation.';
+        case ModerationStatus.pending:
+          return 'Project submitted for human review. AI notes were saved for the admin.';
+      }
+    }
+    return result.message;
+  }
+
+  Future<PostModel> _applyProjectValidation(PostModel post) {
+    return sl<ProjectValidationService>().reviewPendingPost(post);
   }
 
   Future<PublishPostResult> _updateExistingPost(
@@ -768,7 +1398,9 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
       // Best-effort immediate push for this edited post so user sees true cloud status.
       if (!wasOffline) {
         try {
-          await sl<FirestoreService>().setPost(post);
+          await sl<FirestoreService>()
+              .setPost(post)
+              .timeout(_directPostSyncTimeout);
           syncedThisPostRemotely = true;
         } catch (error) {
           directSyncError = error;
@@ -776,9 +1408,18 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
         }
       }
 
+      if (syncedThisPostRemotely) {
+        unawaited(sl<SyncService>().processPendingSync());
+        return const PublishPostResult(
+          savedLocally: true,
+          syncedRemotely: true,
+          message:
+              'Post updated successfully. Your changes are visible immediately.',
+        );
+      }
+
       final syncResult = await sl<SyncService>().processPendingSync();
-      if (syncedThisPostRemotely ||
-          (syncResult.failed == 0 && syncResult.remaining == 0)) {
+      if (syncResult.failed == 0 && syncResult.remaining == 0) {
         return const PublishPostResult(
           savedLocally: true,
           syncedRemotely: true,
@@ -855,42 +1496,73 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final appBarTitle = _isEditing
+        ? (_isGroupProject
+            ? 'Edit Group Project'
+            : (_type == 'project'
+                ? 'Edit Project'
+                : (_type == 'opportunity'
+                    ? 'Edit Opportunity'
+                    : 'Edit Advert')))
+        : (_isGroupProject
+            ? 'New Group Project'
+            : (_type == 'project'
+                ? 'New Project'
+                : (_type == 'opportunity' ? 'New Opportunity' : 'New Advert')));
+
     return Scaffold(
       appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        flexibleSpace: Container(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: isDark
+                  ? [const Color(0xFF0B1222), const Color(0xFF111D36)]
+                  : [const Color(0xFFEEF4FF), const Color(0xFFE0EAFF)],
+            ),
+            border: Border(
+              bottom: BorderSide(
+                color: isDark
+                    ? Colors.white.withValues(alpha: 0.06)
+                    : AppColors.primary.withValues(alpha: 0.10),
+              ),
+            ),
+          ),
+        ),
         leading: IconButton(
-          icon: const Icon(Icons.close_rounded),
+          icon: Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              color: isDark
+                  ? Colors.white.withValues(alpha: 0.08)
+                  : AppColors.primary.withValues(alpha: 0.09),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(
+              Icons.close_rounded,
+              size: 18,
+              color: isDark ? Colors.white : AppColors.primary,
+            ),
+          ),
           onPressed: _handleClose,
           tooltip: 'Discard',
         ),
         title: Text(
-          _isEditing
-              ? (_isGroupProject
-                  ? 'Edit Group Project'
-                  : (_type == 'project'
-                      ? 'Edit Project'
-                      : (_type == 'opportunity'
-                          ? 'Edit Opportunity'
-                          : 'Edit Advert')))
-              : (_isGroupProject
-                  ? 'New Group Project'
-                  : (_type == 'project'
-                      ? 'New Project'
-                      : (_type == 'opportunity'
-                          ? 'New Opportunity'
-                          : 'New Advert'))),
+          appBarTitle,
+          style: GoogleFonts.spaceGrotesk(
+            fontSize: 18,
+            fontWeight: FontWeight.w700,
+            letterSpacing: -0.3,
+            color:
+                isDark ? AppColors.textPrimaryDark : AppColors.textPrimaryLight,
+          ),
         ),
-        actions: _isEditing
-            ? const []
-            : [
-                TextButton(
-                  onPressed: () {},
-                  child: Text('Drafts',
-                      style: GoogleFonts.plusJakartaSans(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.primary)),
-                ),
-              ],
+        actions: const [],
       ),
       body: Form(
         key: _formKey,
@@ -938,54 +1610,88 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                 ),
               // Type selector
               if (!_isGroupProject) ...[
-                const _SectionHeader('Post Type'),
+                const _SectionHeader('What are you creating?'),
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16),
                   child: Row(
-                    children: _types.map((t) {
-                      final (value, label, icon) = t;
+                    children: _availableTypes.asMap().entries.map((entry) {
+                      final index = entry.key;
+                      final (value, label, icon) = entry.value;
                       final active = _type == value;
                       return Expanded(
                         child: Padding(
                           padding: EdgeInsets.only(
-                              right: value == 'project' ? 8 : 0),
+                            right: index < _availableTypes.length - 1 ? 8 : 0,
+                          ),
                           child: GestureDetector(
                             onTap: () => setState(() => _type = value),
                             child: AnimatedContainer(
-                              duration: const Duration(milliseconds: 200),
-                              padding: const EdgeInsets.symmetric(vertical: 12),
+                              duration: const Duration(milliseconds: 220),
+                              curve: Curves.easeOut,
+                              padding: const EdgeInsets.symmetric(vertical: 18),
                               decoration: BoxDecoration(
-                                color: active
-                                    ? AppColors.primary
-                                    : Theme.of(context).cardColor,
+                                gradient: active
+                                    ? const LinearGradient(
+                                        colors: [
+                                          Color(0xFF1152D4),
+                                          Color(0xFF3B82F6),
+                                        ],
+                                        begin: Alignment.topLeft,
+                                        end: Alignment.bottomRight,
+                                      )
+                                    : null,
+                                color:
+                                    active ? null : Theme.of(context).cardColor,
                                 borderRadius: BorderRadius.circular(
                                     AppDimensions.radiusMd),
                                 border: Border.all(
-                                    color: active
-                                        ? AppColors.primary
-                                        : AppColors.borderLight),
+                                  color: active
+                                      ? Colors.transparent
+                                      : AppColors.border(context),
+                                ),
+                                boxShadow: active
+                                    ? [
+                                        BoxShadow(
+                                          color: const Color(0xFF1152D4)
+                                              .withValues(alpha: 0.30),
+                                          blurRadius: 16,
+                                          offset: const Offset(0, 6),
+                                        ),
+                                      ]
+                                    : [],
                               ),
-                              child: Row(
-                                mainAxisAlignment: MainAxisAlignment.center,
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Icon(icon,
-                                      size: 18,
+                                  Container(
+                                    width: 40,
+                                    height: 40,
+                                    decoration: BoxDecoration(
+                                      color: active
+                                          ? Colors.white.withValues(alpha: 0.20)
+                                          : AppColors.primary
+                                              .withValues(alpha: 0.09),
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                    child: Icon(
+                                      icon,
+                                      size: 20,
                                       color: active
                                           ? Colors.white
-                                          : AppColors.textSecondaryLight),
-                                  const SizedBox(width: 6),
-                                  Flexible(
-                                    child: Text(
-                                      label,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: GoogleFonts.plusJakartaSans(
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w600,
-                                        color: active
-                                            ? Colors.white
-                                            : AppColors.textSecondaryLight,
-                                      ),
+                                          : AppColors.primary,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    label,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: GoogleFonts.plusJakartaSans(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                      color: active
+                                          ? Colors.white
+                                          : AppColors.textSecondaryLight,
                                     ),
                                   ),
                                 ],
@@ -1004,134 +1710,142 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
 
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Column(
-                  children: [
-                    StTextField(
-                      label: _type == 'project'
-                          ? 'Project Title'
-                          : (_type == 'opportunity'
-                              ? 'Project Name'
-                              : 'Advert Title'),
-                      hint: _type == 'project'
-                          ? 'Enter a catchy name for your project'
-                          : (_type == 'opportunity'
-                              ? 'Name of the project needing help'
-                              : 'Enter the advert title'),
-                      controller: _titleCtrl,
-                      textInputAction: TextInputAction.next,
-                      validator: (v) => (v == null || v.trim().isEmpty)
-                          ? 'Title is required.'
-                          : null,
-                    ),
-                    const SizedBox(height: AppDimensions.spacingMd),
-                    StTextField(
-                      label: 'Description',
-                      hint:
-                          'What are you building? Explain the goals and impact...',
-                      controller: _descCtrl,
-                      maxLines: 5,
-                      textInputAction: TextInputAction.newline,
-                    ),
-                    const SizedBox(height: AppDimensions.spacingMd),
-                    if (_type == 'project') ...[
-                      // Category + Faculty row
-                      Row(
-                        children: [
-                          Expanded(
-                            child: StDropdown<String>(
-                              label: 'Category',
-                              value: _category,
-                              items: _categories
-                                  .map((c) => DropdownMenuItem(
-                                      value: c,
-                                      child: Text(c,
-                                          overflow: TextOverflow.ellipsis)))
-                                  .toList(),
-                              onChanged: (v) =>
-                                  setState(() => _category = v ?? _category),
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: StDropdown<String>(
-                              label: 'Faculty',
-                              value: _faculty,
-                              items: _faculties
-                                  .map((f) => DropdownMenuItem(
-                                      value: f,
-                                      child: Text(f,
-                                          overflow: TextOverflow.ellipsis)))
-                                  .toList(),
-                              onChanged: (v) =>
-                                  setState(() => _faculty = v ?? _faculty),
-                            ),
-                          ),
-                        ],
+                child: Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: AppColors.surface(context),
+                    borderRadius: BorderRadius.circular(AppDimensions.radiusLg),
+                    border: Border.all(color: AppColors.border(context)),
+                  ),
+                  child: Column(
+                    children: [
+                      StTextField(
+                        label: _type == 'project'
+                            ? 'Project Title'
+                            : (_type == 'opportunity'
+                                ? 'Project Name'
+                                : 'Advert Title'),
+                        hint: _type == 'project'
+                            ? 'Enter a catchy name for your project'
+                            : (_type == 'opportunity'
+                                ? 'Name of the project needing help'
+                                : 'Enter the advert title'),
+                        controller: _titleCtrl,
+                        textInputAction: TextInputAction.next,
+                        validator: (v) => (v == null || v.trim().isEmpty)
+                            ? 'Title is required.'
+                            : null,
                       ),
                       const SizedBox(height: AppDimensions.spacingMd),
-
-                      // Tags
-                      SkillChipInput(
-                        label: 'Tags',
-                        initialSkills: _tags,
-                        onChanged: (t) => setState(() => _tags = t),
+                      StTextField(
+                        label: 'Description',
+                        hint:
+                            'What are you building? Explain the goals and impact...',
+                        controller: _descCtrl,
+                        maxLines: 5,
+                        textInputAction: TextInputAction.newline,
                       ),
-                    ] else ...[
-                      // Qualifications
-                      if (_type == 'opportunity') ...[
-                        StTextField(
-                          label: 'Qualifications',
-                          hint: 'Required skills or experience',
-                          controller: _qualificationsCtrl,
-                          maxLines: 3,
-                          textInputAction: TextInputAction.next,
+                      const SizedBox(height: AppDimensions.spacingMd),
+                      if (_type == 'project') ...[
+                        // Category + Faculty row
+                        Row(
+                          children: [
+                            Expanded(
+                              child: StDropdown<String>(
+                                label: 'Category',
+                                value: _category,
+                                items: _categories
+                                    .map((c) => DropdownMenuItem(
+                                        value: c,
+                                        child: Text(c,
+                                            overflow: TextOverflow.ellipsis)))
+                                    .toList(),
+                                onChanged: (v) =>
+                                    setState(() => _category = v ?? _category),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: StDropdown<String>(
+                                label: 'Faculty',
+                                value: _faculty,
+                                items: _faculties
+                                    .map((f) => DropdownMenuItem(
+                                        value: f,
+                                        child: Text(f,
+                                            overflow: TextOverflow.ellipsis)))
+                                    .toList(),
+                                onChanged: (v) =>
+                                    setState(() => _faculty = v ?? _faculty),
+                              ),
+                            ),
+                          ],
                         ),
                         const SizedBox(height: AppDimensions.spacingMd),
-                      ],
 
-                      // Faculty audience — multi-select for opportunities/adverts
-                      _FacultyMultiSelect(
-                        selectedFaculties: _selectedFaculties,
-                        includeAllOption: _type == 'advert',
-                        helperText: _type == 'advert'
-                            ? 'Choose the faculties this advert should target, or select All Faculties.'
-                            : 'Select one or more faculties this opportunity applies to.',
-                        onChanged: (faculties) =>
-                            setState(() => _selectedFaculties = faculties),
-                      ),
-                      const SizedBox(height: AppDimensions.spacingMd),
+                        // Tags
+                        SkillChipInput(
+                          label: 'Tags',
+                          initialSkills: _tags,
+                          onChanged: (t) => setState(() => _tags = t),
+                        ),
+                      ] else ...[
+                        // Qualifications
+                        if (_type == 'opportunity') ...[
+                          StTextField(
+                            label: 'Qualifications',
+                            hint: 'Required skills or experience',
+                            controller: _qualificationsCtrl,
+                            maxLines: 3,
+                            textInputAction: TextInputAction.next,
+                          ),
+                          const SizedBox(height: AppDimensions.spacingMd),
+                        ],
 
-                      // Deadline
-                      GestureDetector(
-                        onTap: () async {
-                          final date = await showDatePicker(
-                            context: context,
-                            initialDate: _deadline ??
-                                DateTime.now().add(const Duration(days: 30)),
-                            firstDate: DateTime.now(),
-                            lastDate:
-                                DateTime.now().add(const Duration(days: 365)),
-                          );
-                          if (date != null) {
-                            setState(() {
-                              _deadline = date;
-                              _deadlineCtrl.text =
-                                  '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
-                            });
-                          }
-                        },
-                        child: AbsorbPointer(
-                          child: StTextField(
-                            label: _type == 'advert'
-                                ? 'Advert Deadline'
-                                : 'Deadline',
-                            hint: 'Select deadline date',
-                            controller: _deadlineCtrl,
+                        // Faculty audience — multi-select for opportunities/adverts
+                        _FacultyMultiSelect(
+                          selectedFaculties: _selectedFaculties,
+                          includeAllOption: _type == 'advert',
+                          helperText: _type == 'advert'
+                              ? 'Choose the faculties this advert should target, or select All Faculties.'
+                              : 'Select one or more faculties this opportunity applies to.',
+                          onChanged: (faculties) =>
+                              setState(() => _selectedFaculties = faculties),
+                        ),
+                        const SizedBox(height: AppDimensions.spacingMd),
+
+                        // Deadline
+                        GestureDetector(
+                          onTap: () async {
+                            final date = await showDatePicker(
+                              context: context,
+                              initialDate: _deadline ??
+                                  DateTime.now().add(const Duration(days: 30)),
+                              firstDate: DateTime.now(),
+                              lastDate:
+                                  DateTime.now().add(const Duration(days: 365)),
+                            );
+                            if (date != null) {
+                              setState(() {
+                                _deadline = date;
+                                _deadlineCtrl.text =
+                                    '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
+                              });
+                            }
+                          },
+                          child: AbsorbPointer(
+                            child: StTextField(
+                              label: _type == 'advert'
+                                  ? 'Advert Deadline'
+                                  : 'Deadline',
+                              hint: 'Select deadline date',
+                              controller: _deadlineCtrl,
+                            ),
                           ),
                         ),
-                      ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
               ),
 
@@ -1191,33 +1905,104 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
 
       // â”€â”€ Sticky publish button â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
       bottomNavigationBar: Container(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
         decoration: BoxDecoration(
-          color: Theme.of(context).scaffoldBackgroundColor,
-          border: const Border(top: BorderSide(color: AppColors.borderLight)),
+          color: isDark
+              ? const Color(0xFF0B1222).withValues(alpha: 0.97)
+              : Colors.white.withValues(alpha: 0.97),
+          border: Border(
+            top: BorderSide(
+              color: isDark
+                  ? Colors.white.withValues(alpha: 0.07)
+                  : AppColors.primary.withValues(alpha: 0.08),
+            ),
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: isDark
+                  ? Colors.black.withValues(alpha: 0.35)
+                  : const Color(0xFF1152D4).withValues(alpha: 0.10),
+              blurRadius: 24,
+              offset: const Offset(0, -6),
+            ),
+          ],
         ),
         child: SafeArea(
           top: false,
-          child: StButton(
-            label: _isEditing
-                ? (_isGroupProject
-                    ? 'Save Group Project'
-                    : (_type == 'project'
-                        ? 'Save Project Changes'
-                        : (_type == 'advert'
-                            ? 'Save Advert Changes'
-                            : 'Save Opportunity Changes')))
-                : (_isGroupProject
-                    ? 'Publish Group Project'
-                    : (_type == 'project'
-                        ? 'Publish Project'
-                        : (_type == 'advert'
-                            ? 'Publish Advert'
-                            : 'Publish Opportunity'))),
-            trailingIcon: Icons.rocket_launch_rounded,
-            isLoading: _publishing,
-            onPressed: _publish,
-          ),
+          child: _publishing
+              ? Container(
+                  height: 52,
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                      colors: [Color(0xFF16A34A), Color(0xFF22C55E)],
+                      begin: Alignment.centerLeft,
+                      end: Alignment.centerRight,
+                    ),
+                    borderRadius: BorderRadius.circular(AppDimensions.radiusMd),
+                  ),
+                  child: const Center(
+                    child: SizedBox(
+                      width: 22,
+                      height: 22,
+                      child: CircularProgressIndicator(
+                          strokeWidth: 2.5, color: Colors.white),
+                    ),
+                  ),
+                )
+              : GestureDetector(
+                  onTap: _handlePublishTap,
+                  child: Container(
+                    height: 52,
+                    decoration: BoxDecoration(
+                      gradient: const LinearGradient(
+                        colors: [Color(0xFF16A34A), Color(0xFF22C55E)],
+                        begin: Alignment.centerLeft,
+                        end: Alignment.centerRight,
+                      ),
+                      borderRadius:
+                          BorderRadius.circular(AppDimensions.radiusMd),
+                      boxShadow: [
+                        BoxShadow(
+                          color:
+                              const Color(0xFF16A34A).withValues(alpha: 0.38),
+                          blurRadius: 18,
+                          offset: const Offset(0, 6),
+                        ),
+                      ],
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        const Icon(Icons.rocket_launch_rounded,
+                            color: Colors.white, size: 18),
+                        const SizedBox(width: 10),
+                        Text(
+                          _isEditing
+                              ? (_isGroupProject
+                                  ? 'Save Group Project'
+                                  : (_type == 'project'
+                                      ? 'Save Project Changes'
+                                      : (_type == 'advert'
+                                          ? 'Save Advert Changes'
+                                          : 'Save Opportunity Changes')))
+                              : (_isGroupProject
+                                  ? 'Publish Group Project'
+                                  : (_type == 'project'
+                                      ? 'Publish Project'
+                                      : (_type == 'advert'
+                                          ? 'Publish Advert'
+                                          : 'Publish Opportunity'))),
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white,
+                            letterSpacing: 0.2,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
         ),
       ),
     );
@@ -1234,14 +2019,37 @@ class _SectionHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 24, 16, 12),
-      child: Text(title.toUpperCase(),
-          style: GoogleFonts.plusJakartaSans(
+      padding: const EdgeInsets.fromLTRB(16, 28, 16, 12),
+      child: Row(
+        children: [
+          Container(
+            width: 3,
+            height: 16,
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                colors: [Color(0xFF1152D4), Color(0xFF60A5FA)],
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+              ),
+              borderRadius: BorderRadius.circular(999),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            title.toUpperCase(),
+            style: GoogleFonts.plusJakartaSans(
               fontSize: 11,
-              fontWeight: FontWeight.w700,
-              color: AppColors.textSecondaryLight,
-              letterSpacing: 0.1)),
+              fontWeight: FontWeight.w800,
+              letterSpacing: 0.8,
+              color: isDark
+                  ? AppColors.textSecondaryDark
+                  : AppColors.textSecondaryLight,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -1323,6 +2131,84 @@ String _displayNameForMediaSource(String source) {
 
   final segments = source.split(RegExp(r'[\\/]'));
   return segments.isNotEmpty ? segments.last : source;
+}
+
+class _EvidenceAttachment {
+  final String id;
+  final File? file;
+  final String source;
+  final String name;
+  final double progress;
+  final bool isUploading;
+  final bool uploadFailed;
+  final bool uploadedRemotely;
+
+  const _EvidenceAttachment({
+    required this.id,
+    required this.file,
+    required this.source,
+    required this.name,
+    required this.progress,
+    this.isUploading = false,
+    this.uploadFailed = false,
+    this.uploadedRemotely = false,
+  });
+
+  bool get hasLocalFile => file != null || isLocalMediaPath(source);
+
+  _EvidenceAttachment copyWith({
+    String? id,
+    File? file,
+    String? source,
+    String? name,
+    double? progress,
+    bool? isUploading,
+    bool? uploadFailed,
+    bool? uploadedRemotely,
+  }) {
+    return _EvidenceAttachment(
+      id: id ?? this.id,
+      file: file ?? this.file,
+      source: source ?? this.source,
+      name: name ?? this.name,
+      progress: progress ?? this.progress,
+      isUploading: isUploading ?? this.isUploading,
+      uploadFailed: uploadFailed ?? this.uploadFailed,
+      uploadedRemotely: uploadedRemotely ?? this.uploadedRemotely,
+    );
+  }
+}
+
+List<_EvidenceAttachment> _evidenceAttachmentsFromAnswer(String? answer) {
+  final text = answer?.trim();
+  if (text == null || text.isEmpty) return const [];
+
+  return text
+      .split('\n')
+      .map((line) => line.trim())
+      .where((line) => line.isNotEmpty)
+      .map((line) {
+    final separator = line.indexOf(': ');
+    final name = separator > 0
+        ? line.substring(0, separator).trim()
+        : _displayNameForMediaSource(line);
+    final source = separator > 0 ? line.substring(separator + 2).trim() : line;
+    final localPath =
+        source.startsWith('file://') ? Uri.parse(source).toFilePath() : source;
+    final localFile = isLocalMediaPath(source) ? File(localPath) : null;
+    return _EvidenceAttachment(
+      id: const Uuid().v4(),
+      file: localFile,
+      source: source,
+      name: name.isEmpty ? _displayNameForMediaSource(source) : name,
+      progress: isLocalMediaPath(source) ? 0 : 1,
+      uploadedRemotely: !isLocalMediaPath(source),
+    );
+  }).toList(growable: false);
+}
+
+String _evidenceLineForAttachment(_EvidenceAttachment attachment) {
+  return '${attachment.name}: ${attachment.source}';
 }
 
 class _LinkItem {
@@ -1792,6 +2678,753 @@ class _VisibilityPicker extends StatelessWidget {
           ),
         );
       }).toList(),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Validation info sheet — shown first when student publishes a project
+// ─────────────────────────────────────────────────────────────────────────────
+
+class _ValidationInfoSheet extends StatelessWidget {
+  final VoidCallback onContinue;
+  const _ValidationInfoSheet({required this.onContinue});
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bg = isDark ? const Color(0xFF0F1A2E) : Colors.white;
+    final titleColor =
+        isDark ? AppColors.textPrimaryDark : AppColors.textPrimaryLight;
+    final subtitleColor =
+        isDark ? AppColors.textSecondaryDark : AppColors.textSecondaryLight;
+
+    final checks = [
+      (Icons.edit_note_rounded, 'Your personal contribution to the project'),
+      (Icons.verified_rounded, 'Proof of ownership or authorship'),
+      (Icons.link_rounded, 'Sources, libraries, or references used'),
+      (Icons.fact_check_rounded, 'How you verified accuracy and originality'),
+    ];
+
+    return Container(
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      padding: const EdgeInsets.fromLTRB(24, 12, 24, 32),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // drag handle
+          Center(
+            child: Container(
+              width: 40,
+              height: 4,
+              decoration: BoxDecoration(
+                color: isDark
+                    ? Colors.white.withValues(alpha: 0.18)
+                    : Colors.black.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(999),
+              ),
+            ),
+          ),
+          const SizedBox(height: 28),
+          // icon
+          Container(
+            width: 72,
+            height: 72,
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                colors: [Color(0xFF16A34A), Color(0xFF22C55E)],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              ),
+              borderRadius: BorderRadius.circular(22),
+              boxShadow: [
+                BoxShadow(
+                  color: const Color(0xFF16A34A).withValues(alpha: 0.35),
+                  blurRadius: 20,
+                  offset: const Offset(0, 8),
+                ),
+              ],
+            ),
+            child:
+                const Icon(Icons.shield_rounded, color: Colors.white, size: 36),
+          ),
+          const SizedBox(height: 20),
+          Text(
+            'One more step',
+            style: GoogleFonts.spaceGrotesk(
+              fontSize: 22,
+              fontWeight: FontWeight.w800,
+              color: titleColor,
+              letterSpacing: -0.3,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Before your project goes live, we verify ownership and authenticity — keeping StarTrack a trusted space for real student work.',
+            textAlign: TextAlign.center,
+            style: GoogleFonts.plusJakartaSans(
+              fontSize: 13,
+              height: 1.5,
+              color: subtitleColor,
+            ),
+          ),
+          const SizedBox(height: 24),
+          // checklist
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: const Color(0xFF16A34A).withValues(alpha: 0.07),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                  color: const Color(0xFF16A34A).withValues(alpha: 0.18)),
+            ),
+            child: Column(
+              children: checks.map((item) {
+                final (icon, label) = item;
+                return Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Row(
+                    children: [
+                      Icon(icon, size: 18, color: const Color(0xFF16A34A)),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          label,
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                            color: titleColor,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+          const SizedBox(height: 28),
+          GestureDetector(
+            onTap: onContinue,
+            child: Container(
+              height: 52,
+              width: double.infinity,
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(
+                  colors: [Color(0xFF16A34A), Color(0xFF22C55E)],
+                  begin: Alignment.centerLeft,
+                  end: Alignment.centerRight,
+                ),
+                borderRadius: BorderRadius.circular(14),
+                boxShadow: [
+                  BoxShadow(
+                    color: const Color(0xFF16A34A).withValues(alpha: 0.35),
+                    blurRadius: 16,
+                    offset: const Offset(0, 6),
+                  ),
+                ],
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text(
+                    'Continue',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.white,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  const Icon(Icons.arrow_forward_rounded,
+                      color: Colors.white, size: 18),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Validation questions sheet — shown second; collects answers then publishes
+// ─────────────────────────────────────────────────────────────────────────────
+
+class _ValidationQuestionsSheet extends StatefulWidget {
+  final TextEditingController contributionCtrl;
+  final TextEditingController evidenceCtrl;
+  final TextEditingController sourcesCtrl;
+  final TextEditingController validationCtrl;
+  final List<_EvidenceAttachment> evidenceAttachments;
+  final Future<List<_EvidenceAttachment>> Function() onPickEvidenceFiles;
+  final List<_EvidenceAttachment> Function(String id) onRemoveEvidenceFile;
+  final VoidCallback onSubmit;
+
+  const _ValidationQuestionsSheet({
+    required this.contributionCtrl,
+    required this.evidenceCtrl,
+    required this.sourcesCtrl,
+    required this.validationCtrl,
+    required this.evidenceAttachments,
+    required this.onPickEvidenceFiles,
+    required this.onRemoveEvidenceFile,
+    required this.onSubmit,
+  });
+
+  @override
+  State<_ValidationQuestionsSheet> createState() =>
+      _ValidationQuestionsSheetState();
+}
+
+class _ValidationQuestionsSheetState extends State<_ValidationQuestionsSheet> {
+  final _formKey = GlobalKey<FormState>();
+  late List<_EvidenceAttachment> _attachments;
+  bool _pickingEvidence = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _attachments = List<_EvidenceAttachment>.from(widget.evidenceAttachments);
+  }
+
+  Future<void> _pickEvidenceFiles() async {
+    if (_pickingEvidence) return;
+    setState(() => _pickingEvidence = true);
+    try {
+      final updated = await widget.onPickEvidenceFiles();
+      if (!mounted) return;
+      setState(() {
+        _attachments = List<_EvidenceAttachment>.from(updated);
+      });
+    } finally {
+      if (mounted) {
+        setState(() => _pickingEvidence = false);
+      }
+    }
+  }
+
+  void _removeEvidenceFile(String id) {
+    final updated = widget.onRemoveEvidenceFile(id);
+    setState(() => _attachments = List<_EvidenceAttachment>.from(updated));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bg = isDark ? const Color(0xFF0F1A2E) : Colors.white;
+    final titleColor =
+        isDark ? AppColors.textPrimaryDark : AppColors.textPrimaryLight;
+    final subtitleColor =
+        isDark ? AppColors.textSecondaryDark : AppColors.textSecondaryLight;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      padding: EdgeInsets.only(
+        bottom: MediaQuery.of(context).viewInsets.bottom + 24,
+        left: 24,
+        right: 24,
+        top: 12,
+      ),
+      child: Form(
+        key: _formKey,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // drag handle
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: isDark
+                        ? Colors.white.withValues(alpha: 0.18)
+                        : Colors.black.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 22),
+              // header
+              Row(
+                children: [
+                  Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF16A34A).withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: const Icon(Icons.fact_check_rounded,
+                        color: Color(0xFF16A34A), size: 20),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Verification Questions',
+                          style: GoogleFonts.spaceGrotesk(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
+                            color: titleColor,
+                            letterSpacing: -0.2,
+                          ),
+                        ),
+                        Text(
+                          'Honest answers help admins approve your project faster.',
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 11,
+                            color: subtitleColor,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 24),
+
+              // Q1 — required
+              _QuestionField(
+                number: '01',
+                label: 'Your Contribution',
+                hint:
+                    'Describe what you personally built, designed, researched, or tested.',
+                controller: widget.contributionCtrl,
+                required: true,
+                validator: (v) {
+                  final t = v?.trim() ?? '';
+                  return t.length < 24
+                      ? 'Explain your contribution (at least 24 characters).'
+                      : null;
+                },
+              ),
+              const SizedBox(height: 16),
+
+              // Q2 — required
+              _QuestionField(
+                number: '02',
+                label: 'Ownership Evidence',
+                hint:
+                    'Mention repo links, screenshots, lab records, team names, or other proof.',
+                controller: widget.evidenceCtrl,
+                required: true,
+                validator: (v) {
+                  final t = v?.trim() ?? '';
+                  return t.length < 24
+                      ? 'Add ownership evidence (at least 24 characters).'
+                      : null;
+                },
+              ),
+              const SizedBox(height: 16),
+
+              // Evidence files — optional
+              _EvidenceAttachmentPicker(
+                attachments: _attachments,
+                isPicking: _pickingEvidence,
+                onPick: _pickEvidenceFiles,
+                onRemove: _removeEvidenceFile,
+              ),
+              const SizedBox(height: 16),
+
+              // Q3 — optional
+              _QuestionField(
+                number: '03',
+                label: 'Sources & Reuse',
+                hint:
+                    'List libraries, datasets, tutorials, or AI tools used — write "original" if none.',
+                controller: widget.sourcesCtrl,
+                required: false,
+              ),
+              const SizedBox(height: 16),
+
+              // Q4 — optional
+              _QuestionField(
+                number: '04',
+                label: 'Validation Check',
+                hint:
+                    'How did you verify the safety, accuracy, and originality of this project?',
+                controller: widget.validationCtrl,
+                required: false,
+              ),
+              const SizedBox(height: 28),
+
+              // submit button
+              GestureDetector(
+                onTap: () {
+                  if (_formKey.currentState!.validate()) {
+                    widget.onSubmit();
+                  }
+                },
+                child: Container(
+                  height: 52,
+                  width: double.infinity,
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                      colors: [Color(0xFF16A34A), Color(0xFF22C55E)],
+                      begin: Alignment.centerLeft,
+                      end: Alignment.centerRight,
+                    ),
+                    borderRadius: BorderRadius.circular(14),
+                    boxShadow: [
+                      BoxShadow(
+                        color: const Color(0xFF16A34A).withValues(alpha: 0.35),
+                        blurRadius: 16,
+                        offset: const Offset(0, 6),
+                      ),
+                    ],
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Icon(Icons.rocket_launch_rounded,
+                          color: Colors.white, size: 18),
+                      const SizedBox(width: 10),
+                      Text(
+                        'Submit & Publish Project',
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Evidence attachment picker used inside _ValidationQuestionsSheet
+// ─────────────────────────────────────────────────────────────────────────────
+
+class _EvidenceAttachmentPicker extends StatelessWidget {
+  final List<_EvidenceAttachment> attachments;
+  final bool isPicking;
+  final VoidCallback onPick;
+  final ValueChanged<String> onRemove;
+
+  const _EvidenceAttachmentPicker({
+    required this.attachments,
+    required this.isPicking,
+    required this.onPick,
+    required this.onRemove,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final titleColor =
+        isDark ? AppColors.textPrimaryDark : AppColors.textPrimaryLight;
+    final subtitleColor =
+        isDark ? AppColors.textSecondaryDark : AppColors.textSecondaryLight;
+    final borderColor = isDark
+        ? Colors.white.withValues(alpha: 0.12)
+        : Colors.black.withValues(alpha: 0.10);
+    final fillColor =
+        isDark ? Colors.white.withValues(alpha: 0.04) : const Color(0xFFF8FAFC);
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: fillColor,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: borderColor),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: const Color(0xFF16A34A).withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Icon(
+                  Icons.attach_file_rounded,
+                  color: Color(0xFF16A34A),
+                  size: 18,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Upload evidence for AI review',
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                        color: titleColor,
+                      ),
+                    ),
+                    Text(
+                      'PDFs, docs, images, notes, screenshots, or any readable proof.',
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 11,
+                        height: 1.35,
+                        color: subtitleColor,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 10),
+              IconButton.filledTonal(
+                tooltip: 'Attach evidence file',
+                onPressed: isPicking ? null : onPick,
+                icon: isPicking
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.add_rounded),
+              ),
+            ],
+          ),
+          if (attachments.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            ...attachments.map((attachment) {
+              final statusColor = attachment.uploadFailed
+                  ? AppColors.danger
+                  : attachment.uploadedRemotely
+                      ? AppColors.success
+                      : AppColors.primary;
+              return Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+                decoration: BoxDecoration(
+                  color: isDark
+                      ? Colors.white.withValues(alpha: 0.05)
+                      : Colors.white,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: borderColor),
+                ),
+                child: Row(
+                  children: [
+                    Icon(_evidenceIconForName(attachment.name),
+                        size: 18, color: statusColor),
+                    const SizedBox(width: 9),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            attachment.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: GoogleFonts.plusJakartaSans(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: titleColor,
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            attachment.uploadFailed
+                                ? 'Will retry when publishing or syncing'
+                                : attachment.uploadedRemotely
+                                    ? 'Uploaded for AI review'
+                                    : attachment.isUploading
+                                        ? 'Uploading ${(attachment.progress * 100).round()}%'
+                                        : 'Ready to upload',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: GoogleFonts.plusJakartaSans(
+                              fontSize: 10,
+                              color: subtitleColor,
+                            ),
+                          ),
+                          if (attachment.isUploading)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 6),
+                              child: LinearProgressIndicator(
+                                value: attachment.progress.clamp(0.0, 1.0),
+                                minHeight: 3,
+                                backgroundColor:
+                                    statusColor.withValues(alpha: 0.14),
+                                color: statusColor,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Remove evidence file',
+                      onPressed: () => onRemove(attachment.id),
+                      icon: const Icon(Icons.close_rounded, size: 18),
+                    ),
+                  ],
+                ),
+              );
+            }),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+IconData _evidenceIconForName(String fileName) {
+  final lower = fileName.toLowerCase();
+  if (lower.endsWith('.pdf')) return Icons.picture_as_pdf_rounded;
+  if (lower.endsWith('.jpg') ||
+      lower.endsWith('.jpeg') ||
+      lower.endsWith('.png') ||
+      lower.endsWith('.webp') ||
+      lower.endsWith('.gif')) {
+    return Icons.image_rounded;
+  }
+  if (lower.endsWith('.mp4') ||
+      lower.endsWith('.mov') ||
+      lower.endsWith('.mkv') ||
+      lower.endsWith('.webm')) {
+    return Icons.movie_creation_outlined;
+  }
+  if (lower.endsWith('.doc') ||
+      lower.endsWith('.docx') ||
+      lower.endsWith('.txt') ||
+      lower.endsWith('.md')) {
+    return Icons.description_rounded;
+  }
+  return Icons.insert_drive_file_rounded;
+}
+
+class _QuestionField extends StatelessWidget {
+  final String number;
+  final String label;
+  final String hint;
+  final TextEditingController controller;
+  final bool required;
+  final String? Function(String?)? validator;
+
+  const _QuestionField({
+    required this.number,
+    required this.label,
+    required this.hint,
+    required this.controller,
+    required this.required,
+    this.validator,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final labelColor =
+        isDark ? AppColors.textPrimaryDark : AppColors.textPrimaryLight;
+    final borderColor = isDark
+        ? Colors.white.withValues(alpha: 0.12)
+        : Colors.black.withValues(alpha: 0.10);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+              decoration: BoxDecoration(
+                color: const Color(0xFF16A34A).withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Text(
+                number,
+                style: GoogleFonts.spaceGrotesk(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w800,
+                  color: const Color(0xFF16A34A),
+                  letterSpacing: 0.5,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Text(
+              label,
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: labelColor,
+              ),
+            ),
+            if (required) ...[
+              const SizedBox(width: 4),
+              const Text('*',
+                  style: TextStyle(
+                      color: Color(0xFF16A34A),
+                      fontWeight: FontWeight.w800,
+                      fontSize: 13)),
+            ],
+          ],
+        ),
+        const SizedBox(height: 8),
+        TextFormField(
+          controller: controller,
+          maxLines: 3,
+          validator: validator,
+          style: GoogleFonts.plusJakartaSans(fontSize: 13),
+          decoration: InputDecoration(
+            hintText: hint,
+            hintStyle: GoogleFonts.plusJakartaSans(
+              fontSize: 12,
+              color: isDark
+                  ? Colors.white.withValues(alpha: 0.35)
+                  : Colors.black.withValues(alpha: 0.35),
+            ),
+            filled: true,
+            fillColor: isDark
+                ? Colors.white.withValues(alpha: 0.05)
+                : Colors.black.withValues(alpha: 0.025),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: BorderSide(color: borderColor),
+            ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: BorderSide(color: borderColor),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide:
+                  const BorderSide(color: Color(0xFF16A34A), width: 1.5),
+            ),
+            errorBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: const BorderSide(color: AppColors.danger, width: 1.2),
+            ),
+            focusedErrorBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: const BorderSide(color: AppColors.danger, width: 1.5),
+            ),
+            contentPadding:
+                const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          ),
+        ),
+      ],
     );
   }
 }

@@ -157,6 +157,16 @@ class _RequestViewedSignal {
   });
 }
 
+class _ConversationUpsertSignal {
+  final String userId;
+  final ConversationSummary conversation;
+
+  const _ConversationUpsertSignal({
+    required this.userId,
+    required this.conversation,
+  });
+}
+
 // ── Cubit ─────────────────────────────────────────────────────────────────────
 
 class MessageCubit extends Cubit<MessageState> {
@@ -173,7 +183,10 @@ class MessageCubit extends Cubit<MessageState> {
   StreamSubscription<AuthState>? _authSub;
   StreamSubscription<_ConversationReadSignal>? _readSyncSub;
   StreamSubscription<_RequestViewedSignal>? _requestSyncSub;
+  StreamSubscription<_ConversationUpsertSignal>? _conversationUpsertSub;
   Timer? _inboxRefreshDebounce;
+  bool _inboxRefreshInFlight = false;
+  bool _runInboxRefreshAgain = false;
   String? _realtimeInboxUserId;
   DateTime? _lastConversationsLoadedAt;
 
@@ -187,6 +200,9 @@ class MessageCubit extends Cubit<MessageState> {
       StreamController<_ConversationReadSignal>.broadcast();
   static final StreamController<_RequestViewedSignal> _requestViewedSignals =
       StreamController<_RequestViewedSignal>.broadcast();
+  static final StreamController<_ConversationUpsertSignal>
+      _conversationUpsertSignals =
+      StreamController<_ConversationUpsertSignal>.broadcast();
 
   MessageCubit({
     required MessageDao messageDao,
@@ -211,6 +227,9 @@ class MessageCubit extends Cubit<MessageState> {
     );
     _requestSyncSub = _requestViewedSignals.stream.listen(
       _applyRequestViewedSignal,
+    );
+    _conversationUpsertSub = _conversationUpsertSignals.stream.listen(
+      _applyConversationUpsertSignal,
     );
     _authSub = _authCubit.stream.listen((authState) {
       if (authState is AuthAuthenticated) {
@@ -249,6 +268,26 @@ class MessageCubit extends Cubit<MessageState> {
         conversationId: id,
       ),
     );
+  }
+
+  void _broadcastConversationUpsert({
+    required String userId,
+    required ConversationSummary conversation,
+  }) {
+    if (userId.trim().isEmpty) return;
+    _conversationUpsertSignals.add(
+      _ConversationUpsertSignal(
+        userId: userId,
+        conversation: conversation,
+      ),
+    );
+  }
+
+  List<ConversationSummary> _latestConversationsFirst(
+    List<ConversationSummary> conversations,
+  ) {
+    return [...conversations]
+      ..sort((a, b) => b.lastMessageAt.compareTo(a.lastMessageAt));
   }
 
   ConversationSummary _copyConversationWithUnread(
@@ -294,6 +333,31 @@ class MessageCubit extends Cubit<MessageState> {
 
     _emitIfOpen(ConversationsLoaded(
       conversations: updated,
+      requests: current.requests,
+      hasMore: current.hasMore,
+    ));
+  }
+
+  void _applyConversationUpsertSignal(_ConversationUpsertSignal signal) {
+    final uid = _currentUserId;
+    if (uid == null || uid.isEmpty || signal.userId != uid) return;
+
+    final current = state;
+    if (current is! ConversationsLoaded) return;
+
+    var replaced = false;
+    final updated = current.conversations.map((convo) {
+      if (convo.id != signal.conversation.id) return convo;
+      replaced = true;
+      return signal.conversation;
+    }).toList(growable: true);
+
+    if (!replaced) {
+      updated.add(signal.conversation);
+    }
+
+    _emitIfOpen(ConversationsLoaded(
+      conversations: _latestConversationsFirst(updated),
       requests: current.requests,
       hasMore: current.hasMore,
     ));
@@ -404,7 +468,7 @@ class MessageCubit extends Cubit<MessageState> {
       );
       _startRealtimeInboxWatcher(uid);
       _emitIfOpen(ConversationsLoaded(
-        conversations: convos,
+        conversations: _latestConversationsFirst(convos),
         requests: rankedRequests,
         hasMore: convos.length == _pageSize,
       ));
@@ -444,7 +508,7 @@ class MessageCubit extends Cubit<MessageState> {
       final latest = state;
       if (latest is ConversationsLoaded) {
         _emitIfOpen(ConversationsLoaded(
-          conversations: convos,
+          conversations: _latestConversationsFirst(convos),
           requests: rankedRequests,
           hasMore: convos.length == _pageSize,
         ));
@@ -459,6 +523,14 @@ class MessageCubit extends Cubit<MessageState> {
     bool syncRemoteFirst = true,
   }) async {
     await _refreshConversationsInBackground(syncRemoteFirst: syncRemoteFirst);
+  }
+
+  Future<void> _processPendingSyncBestEffort() async {
+    try {
+      await _syncService.processPendingSync();
+    } catch (_) {
+      // The local message is already visible; the sync queue will retry later.
+    }
   }
 
   Future<void> markCollaborationRequestViewed(String requestId) async {
@@ -595,7 +667,7 @@ class MessageCubit extends Cubit<MessageState> {
     _realtimeInboxUserId = userId;
     _inboxRealtimeSub = _firestore.watchInboxSyncTicks(userId).listen((_) {
       _inboxRefreshDebounce?.cancel();
-      _inboxRefreshDebounce = Timer(const Duration(milliseconds: 450), () {
+      _inboxRefreshDebounce = Timer(const Duration(milliseconds: 80), () {
         unawaited(_refreshInboxFromRealtimeTick());
       });
     });
@@ -607,8 +679,21 @@ class MessageCubit extends Cubit<MessageState> {
       return;
     }
 
-    await _syncService.syncRealtimeInboxSlices();
-    await _refreshConversationsInBackground(syncRemoteFirst: false);
+    if (_inboxRefreshInFlight) {
+      _runInboxRefreshAgain = true;
+      return;
+    }
+
+    _inboxRefreshInFlight = true;
+    try {
+      do {
+        _runInboxRefreshAgain = false;
+        await _syncService.syncRealtimeInboxSlices();
+        await _refreshConversationsInBackground(syncRemoteFirst: false);
+      } while (_runInboxRefreshAgain);
+    } finally {
+      _inboxRefreshInFlight = false;
+    }
   }
 
   void _stopRealtimeInboxWatcher() {
@@ -838,6 +923,19 @@ class MessageCubit extends Cubit<MessageState> {
 
     // 1. Optimistic append
     _emitIfOpen(current.copyWith(messages: [...current.messages, msg]));
+    _broadcastConversationUpsert(
+      userId: uid,
+      conversation: ConversationSummary(
+        id: current.conversationId,
+        peerId: current.peerId,
+        peerName: current.peerName,
+        peerPhotoUrl: current.peerPhotoUrl,
+        lastMessage: msg.content,
+        lastMessageAt: msg.createdAt,
+        unreadCount: 0,
+        isPeerLecturer: current.isPeerLecturer,
+      ),
+    );
 
     try {
       // 2. Persist locally
@@ -862,7 +960,7 @@ class MessageCubit extends Cubit<MessageState> {
           'reply_to_preview': msg.replyToPreview,
         },
       );
-      await _syncService.processPendingSync();
+      unawaited(_processPendingSyncBestEffort());
     } catch (e) {
       // Rollback optimistic message on failure
       final rolled = (state as ThreadLoaded)
@@ -915,6 +1013,19 @@ class MessageCubit extends Cubit<MessageState> {
     );
 
     _emitIfOpen(current.copyWith(messages: [...current.messages, msg]));
+    _broadcastConversationUpsert(
+      userId: uid,
+      conversation: ConversationSummary(
+        id: current.conversationId,
+        peerId: current.peerId,
+        peerName: current.peerName,
+        peerPhotoUrl: current.peerPhotoUrl,
+        lastMessage: msg.content,
+        lastMessageAt: msg.createdAt,
+        unreadCount: 0,
+        isPeerLecturer: current.isPeerLecturer,
+      ),
+    );
 
     try {
       await _messageDao.insertMessage(msg);
@@ -979,11 +1090,7 @@ class MessageCubit extends Cubit<MessageState> {
           'reply_to_preview': msg.replyToPreview,
         },
       );
-      try {
-        await _syncService.processPendingSync();
-      } catch (_) {
-        // Message stays visible locally even if remote sync is delayed.
-      }
+      unawaited(_processPendingSyncBestEffort());
     } catch (_) {
       // Keep optimistic message in the thread if background sync fails.
     }
@@ -1034,6 +1141,19 @@ class MessageCubit extends Cubit<MessageState> {
     );
 
     _emitIfOpen(current.copyWith(messages: [...current.messages, msg]));
+    _broadcastConversationUpsert(
+      userId: uid,
+      conversation: ConversationSummary(
+        id: current.conversationId,
+        peerId: current.peerId,
+        peerName: current.peerName,
+        peerPhotoUrl: current.peerPhotoUrl,
+        lastMessage: msg.content,
+        lastMessageAt: msg.createdAt,
+        unreadCount: 0,
+        isPeerLecturer: current.isPeerLecturer,
+      ),
+    );
 
     try {
       await _messageDao.insertMessage(msg);
@@ -1098,11 +1218,7 @@ class MessageCubit extends Cubit<MessageState> {
           'reply_to_preview': msg.replyToPreview,
         },
       );
-      try {
-        await _syncService.processPendingSync();
-      } catch (_) {
-        // Message remains visible locally when remote sync is delayed.
-      }
+      unawaited(_processPendingSyncBestEffort());
     } catch (_) {
       // Keep optimistic message in thread when background sync fails.
     }
@@ -1309,6 +1425,8 @@ class MessageCubit extends Cubit<MessageState> {
     _readSyncSub = null;
     await _requestSyncSub?.cancel();
     _requestSyncSub = null;
+    await _conversationUpsertSub?.cancel();
+    _conversationUpsertSub = null;
     await _authSub?.cancel();
     _authSub = null;
     await _inboxRealtimeSub?.cancel();

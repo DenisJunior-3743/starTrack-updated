@@ -52,6 +52,7 @@ import '../../auth/bloc/auth_cubit.dart';
 import '../../notifications/bloc/notification_cubit.dart';
 import '../../shared/widgets/settings_drawer.dart';
 import '../bloc/feed_cubit.dart';
+import '../services/feed_video_playback_coordinator.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Helpers
@@ -91,11 +92,7 @@ String _postTypeLabel(PostModel post) {
 }
 
 Color _postTypeAccent(PostModel post) {
-  return AppColors.mustGoldDark;
-}
-
-Color _postTypeTint(PostModel post) {
-  return AppColors.mustGold.withValues(alpha: 0.2);
+  return AppColors.primary;
 }
 
 List<PostModel> _rankAdvertsForViewerFaculty(
@@ -155,6 +152,7 @@ List<PostModel> _injectAdsIntoStream({
 }
 
 bool _collabRailHintShown = false;
+bool _collaboratorStripCollapsed = false;
 
 bool _isGroupPost(PostModel post) {
   final groupId = post.groupId?.trim() ?? '';
@@ -226,6 +224,8 @@ class _GuestRemotePostStats {
 }
 
 class HomeFeedScreen extends StatefulWidget {
+  static final ValueNotifier<bool> searchActive = ValueNotifier<bool>(false);
+
   const HomeFeedScreen({super.key});
 
   @override
@@ -235,11 +235,17 @@ class HomeFeedScreen extends StatefulWidget {
 class _HomeFeedScreenState extends State<HomeFeedScreen>
     with SingleTickerProviderStateMixin {
   late final TabController _tabCtrl;
+  final _searchCtrl = TextEditingController();
   final _photoScrollCtrl = ScrollController();
   final _showcaseScrollCtrl = ScrollController();
   FeedCubit? _cubit;
   bool _controlsCollapsed = true;
+  bool _isSearching = false;
   final bool _immersiveMode = false;
+  // Tracks whether the Videos tab (index 0) is the visible tab.
+  // This is passed down to _VideoFeedTab so every _VideoPage knows
+  // to pause immediately when the user switches to Photos/Showcase.
+  bool _isVideoTabActive = true;
   final Map<String, _GuestRemotePostStats> _guestRemoteStatsByPostId =
       <String, _GuestRemotePostStats>{};
   bool _guestStatsRefreshInFlight = false;
@@ -317,6 +323,21 @@ class _HomeFeedScreenState extends State<HomeFeedScreen>
     }
   }
 
+  void _openInlineSearch() {
+    if (!mounted) return;
+    setState(() {
+      _isSearching = true;
+      _controlsCollapsed = true;
+    });
+    HomeFeedScreen.searchActive.value = true;
+  }
+
+  void _closeInlineSearch() {
+    if (!mounted) return;
+    setState(() => _isSearching = false);
+    HomeFeedScreen.searchActive.value = false;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -329,7 +350,11 @@ class _HomeFeedScreenState extends State<HomeFeedScreen>
 
   void _onTabChanged() {
     if (!mounted || _tabCtrl.indexIsChanging || _immersiveMode) return;
-    setState(() => _controlsCollapsed = _tabCtrl.index == 0);
+    final onVideos = _tabCtrl.index == 0;
+    setState(() {
+      _controlsCollapsed = onVideos;
+      _isVideoTabActive = onVideos;
+    });
   }
 
   @override
@@ -360,6 +385,8 @@ class _HomeFeedScreenState extends State<HomeFeedScreen>
 
   @override
   void dispose() {
+    HomeFeedScreen.searchActive.value = false;
+    _searchCtrl.dispose();
     _tabCtrl.removeListener(_onTabChanged);
     _tabCtrl.dispose();
     _photoScrollCtrl.dispose();
@@ -376,11 +403,17 @@ class _HomeFeedScreenState extends State<HomeFeedScreen>
         children: [
           Column(
             children: [
-              if (!_immersiveMode) const _StaticFeedHeader(),
+              if (!_immersiveMode)
+                _StaticFeedHeader(
+                  isSearching: _isSearching,
+                  searchCtrl: _searchCtrl,
+                  onSearchTap: _openInlineSearch,
+                  onCloseSearch: _closeInlineSearch,
+                ),
               AnimatedSize(
                 duration: const Duration(milliseconds: 220),
                 curve: Curves.easeOutCubic,
-                child: (_controlsCollapsed || _immersiveMode)
+                child: (_controlsCollapsed || _immersiveMode || _isSearching)
                     ? const SizedBox.shrink()
                     : Column(
                         children: [
@@ -464,6 +497,14 @@ class _HomeFeedScreenState extends State<HomeFeedScreen>
                               every: 5)
                           : rawPhotoPosts;
                       final showcasePosts = rawShowcasePosts;
+
+                      if (_isSearching) {
+                        return _InlineFeedSearchView(
+                          posts: state.posts,
+                          cubit: cubit,
+                          searchCtrl: _searchCtrl,
+                        );
+                      }
 
                       if (contentPool.isEmpty) {
                         return Stack(
@@ -577,6 +618,7 @@ class _HomeFeedScreenState extends State<HomeFeedScreen>
                                   isGuest: isGuest,
                                   isLoadingMore: state.isLoadingMore,
                                   hasMore: state.hasMore,
+                                  isTabActive: _isVideoTabActive,
                                   onScrollDirectionChanged:
                                       _handleContentScrollDirection,
                                 ),
@@ -643,31 +685,90 @@ class _ContentTabBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Container(
       color: Theme.of(context).scaffoldBackgroundColor,
-      child: TabBar(
-        controller: tabCtrl,
-        labelColor: AppColors.primary,
-        unselectedLabelColor: AppColors.textSecondaryLight,
-        indicatorColor: AppColors.primary,
-        indicatorWeight: 2.5,
-        labelStyle: GoogleFonts.plusJakartaSans(
-          fontSize: 13,
-          fontWeight: FontWeight.w700,
+      padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
+      child: Container(
+        height: 46,
+        decoration: BoxDecoration(
+          color: isDark
+              ? Colors.white.withValues(alpha: 0.07)
+              : Colors.black.withValues(alpha: 0.05),
+          borderRadius: BorderRadius.circular(14),
         ),
-        unselectedLabelStyle: GoogleFonts.plusJakartaSans(
-          fontSize: 13,
-          fontWeight: FontWeight.w500,
+        child: TabBar(
+          controller: tabCtrl,
+          indicator: BoxDecoration(
+            gradient: const LinearGradient(
+              colors: [AppColors.primary, Color(0xFF2563EB)],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            ),
+            borderRadius: BorderRadius.circular(11),
+            boxShadow: [
+              BoxShadow(
+                color: AppColors.primary.withValues(alpha: 0.38),
+                blurRadius: 10,
+                offset: const Offset(0, 3),
+              ),
+            ],
+          ),
+          indicatorSize: TabBarIndicatorSize.tab,
+          dividerColor: Colors.transparent,
+          labelColor: Colors.white,
+          unselectedLabelColor: AppColors.textSecondaryLight,
+          labelStyle: GoogleFonts.spaceGrotesk(
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
+            letterSpacing: 0.2,
+          ),
+          unselectedLabelStyle: GoogleFonts.spaceGrotesk(
+            fontSize: 12,
+            fontWeight: FontWeight.w500,
+          ),
+          tabs: const [
+            Tab(
+              child: FittedBox(
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.play_circle_rounded, size: 14),
+                    SizedBox(width: 4),
+                    Text('Videos'),
+                  ],
+                ),
+              ),
+            ),
+            Tab(
+              child: FittedBox(
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.photo_library_rounded, size: 14),
+                    SizedBox(width: 4),
+                    Text('Photos'),
+                  ],
+                ),
+              ),
+            ),
+            Tab(
+              child: FittedBox(
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.auto_awesome_rounded, size: 14),
+                    SizedBox(width: 4),
+                    Text('Showcase'),
+                  ],
+                ),
+              ),
+            ),
+          ],
         ),
-        tabs: const [
-          Tab(
-              icon: Icon(Icons.play_circle_outline_rounded, size: 18),
-              text: 'Videos'),
-          Tab(
-              icon: Icon(Icons.photo_library_outlined, size: 18),
-              text: 'Photos'),
-          Tab(icon: Icon(Icons.article_outlined, size: 18), text: 'Showcase'),
-        ],
       ),
     );
   }
@@ -683,6 +784,7 @@ class _VideoFeedTab extends StatefulWidget {
   final bool isGuest;
   final bool isLoadingMore;
   final bool hasMore;
+  final bool isTabActive;
   final ValueChanged<ScrollDirection>? onScrollDirectionChanged;
 
   const _VideoFeedTab({
@@ -691,6 +793,7 @@ class _VideoFeedTab extends StatefulWidget {
     required this.isGuest,
     required this.isLoadingMore,
     required this.hasMore,
+    required this.isTabActive,
     this.onScrollDirectionChanged,
   });
 
@@ -701,6 +804,7 @@ class _VideoFeedTab extends StatefulWidget {
 class _VideoFeedTabState extends State<_VideoFeedTab> {
   final _pageCtrl = PageController();
   final Set<String> _prefetchingSources = <String>{};
+  late List<PostModel> _displayPosts;
   int _currentPage = 0;
   int _lastHapticPage = 0;
 
@@ -713,8 +817,8 @@ class _VideoFeedTabState extends State<_VideoFeedTab> {
 
   void _jumpToPageSilently(int page) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_pageCtrl.hasClients || widget.posts.isEmpty) return;
-      final target = _clampPage(page, widget.posts.length);
+      if (!mounted || !_pageCtrl.hasClients || _displayPosts.isEmpty) return;
+      final target = _clampPage(page, _displayPosts.length);
       _pageCtrl.jumpToPage(target);
     });
   }
@@ -723,6 +827,7 @@ class _VideoFeedTabState extends State<_VideoFeedTab> {
     await widget.cubit.refresh();
     if (!mounted) return;
     setState(() {
+      _displayPosts = List<PostModel>.from(widget.posts);
       _currentPage = 0;
       _lastHapticPage = 0;
     });
@@ -734,6 +839,7 @@ class _VideoFeedTabState extends State<_VideoFeedTab> {
   @override
   void initState() {
     super.initState();
+    _displayPosts = List<PostModel>.from(widget.posts);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _prefetchAround(0);
@@ -752,45 +858,80 @@ class _VideoFeedTabState extends State<_VideoFeedTab> {
     if (widget.posts.isEmpty) {
       if (_currentPage != 0) {
         setState(() {
+          _displayPosts = const <PostModel>[];
           _currentPage = 0;
           _lastHapticPage = 0;
         });
+      } else if (_displayPosts.isNotEmpty) {
+        setState(() => _displayPosts = const <PostModel>[]);
       }
       return;
     }
 
-    if (oldWidget.posts.isEmpty) {
-      final clamped = _clampPage(_currentPage, widget.posts.length);
-      if (clamped != _currentPage) {
-        setState(() => _currentPage = clamped);
+    if (_displayPosts.isEmpty || oldWidget.posts.isEmpty) {
+      final nextPosts = List<PostModel>.from(widget.posts);
+      final clamped = _clampPage(_currentPage, nextPosts.length);
+      final shouldJump = clamped != _currentPage;
+      setState(() {
+        _displayPosts = nextPosts;
+        _currentPage = clamped;
+        _lastHapticPage = _clampPage(_lastHapticPage, nextPosts.length);
+      });
+      if (shouldJump) {
         _jumpToPageSilently(clamped);
       }
       _prefetchAround(clamped);
       return;
     }
 
-    final previousIndex = _clampPage(_currentPage, oldWidget.posts.length);
-    final activePostId = oldWidget.posts[previousIndex].id;
-    var nextIndex = widget.posts.indexWhere((post) => post.id == activePostId);
-    if (nextIndex < 0) {
-      nextIndex = _clampPage(previousIndex, widget.posts.length);
+    final previousIndex = _clampPage(_currentPage, _displayPosts.length);
+    final nextPosts = _mergeIncomingPostsAfterActive(
+      previousPosts: _displayPosts,
+      incomingPosts: widget.posts,
+      activeIndex: previousIndex,
+    );
+    setState(() {
+      _displayPosts = nextPosts;
+      _currentPage = _clampPage(_currentPage, nextPosts.length);
+      _lastHapticPage = _clampPage(_lastHapticPage, nextPosts.length);
+    });
+
+    _prefetchAround(_currentPage);
+  }
+
+  List<PostModel> _mergeIncomingPostsAfterActive({
+    required List<PostModel> previousPosts,
+    required List<PostModel> incomingPosts,
+    required int activeIndex,
+  }) {
+    final incomingById = {for (final post in incomingPosts) post.id: post};
+    final merged = <PostModel>[];
+    final seenIds = <String>{};
+    final protectedEnd = _clampPage(activeIndex, previousPosts.length);
+
+    for (var i = 0; i <= protectedEnd; i++) {
+      final previousPost = previousPosts[i];
+      if (seenIds.add(previousPost.id)) {
+        merged.add(incomingById[previousPost.id] ?? previousPost);
+      }
     }
 
-    if (nextIndex != _currentPage) {
-      setState(() => _currentPage = nextIndex);
-      _jumpToPageSilently(nextIndex);
+    for (final incomingPost in incomingPosts) {
+      if (seenIds.add(incomingPost.id)) {
+        merged.add(incomingPost);
+      }
     }
 
-    _prefetchAround(nextIndex);
+    return merged;
   }
 
   void _prefetchAround(int currentIndex) {
     const lookAhead = 2;
     for (var offset = 0; offset <= lookAhead; offset++) {
       final index = currentIndex + offset;
-      if (index < 0 || index >= widget.posts.length) continue;
+      if (index < 0 || index >= _displayPosts.length) continue;
 
-      final post = widget.posts[index];
+      final post = _displayPosts[index];
       final source = _preferredVideoSourceForPost(post);
       if (source == null || !_prefetchingSources.add(source)) continue;
 
@@ -821,7 +962,7 @@ class _VideoFeedTabState extends State<_VideoFeedTab> {
 
   @override
   Widget build(BuildContext context) {
-    if (widget.posts.isEmpty) {
+    if (_displayPosts.isEmpty) {
       return const _EmptyTab(
         icon: Icons.videocam_off_outlined,
         label: 'No videos yet',
@@ -829,9 +970,9 @@ class _VideoFeedTabState extends State<_VideoFeedTab> {
       );
     }
 
-    final total = widget.posts.length +
+    final total = _displayPosts.length +
         (widget.isLoadingMore ? 1 : 0) +
-        (!widget.hasMore && widget.posts.isNotEmpty ? 1 : 0);
+        (!widget.hasMore && _displayPosts.isNotEmpty ? 1 : 0);
 
     return Stack(
       children: [
@@ -861,12 +1002,12 @@ class _VideoFeedTabState extends State<_VideoFeedTab> {
                   HapticFeedback.selectionClick();
                   _lastHapticPage = page;
                 }
-                if (page >= widget.posts.length - 3 && widget.hasMore) {
+                if (page >= _displayPosts.length - 3 && widget.hasMore) {
                   widget.cubit.loadMore();
                 }
               },
               itemBuilder: (ctx, i) {
-                if (i == widget.posts.length) {
+                if (i == _displayPosts.length) {
                   if (widget.isLoadingMore) {
                     return const Center(
                         child: CircularProgressIndicator(
@@ -874,13 +1015,13 @@ class _VideoFeedTabState extends State<_VideoFeedTab> {
                   }
                   return const _EndOfFeed();
                 }
-                final post = widget.posts[i];
+                final post = _displayPosts[i];
                 return AnimatedBuilder(
                   animation: _pageCtrl,
                   child: _VideoPage(
                     key: ValueKey(post.id),
                     post: post,
-                    isActive: i == _currentPage,
+                    isActive: i == _currentPage && widget.isTabActive,
                     isGuest: widget.isGuest,
                     cubit: widget.cubit,
                   ),
@@ -960,14 +1101,13 @@ class _VideoPageState extends State<_VideoPage>
   VideoPlayerController? _ctrl;
   ModalRoute<dynamic>? _modalRoute;
   Timer? _disposeTimer;
-  String _cachedLocation = '/';
   Timer? _viewRecordTimer;
   bool _ready = false;
   bool _error = false;
   final bool _isMuted = false;
   bool _resumeOnForeground = false;
   bool _viewRecorded = false;
-  double? _downloadProgress; // null = not downloading; 0-1 = in progress
+  double? _downloadProgress;
   bool _savingOffline = false;
   bool _offlineReady = false;
   bool _showSeekPreview = false;
@@ -977,6 +1117,17 @@ class _VideoPageState extends State<_VideoPage>
   bool _isFullscreenMode = false;
   double _previewDx = 0;
   Duration _previewPosition = Duration.zero;
+
+  /// True only while this screen's route is the top-most route.
+  /// Flipped to false immediately in [didPushNext] / [didPop] so playback
+  /// stops the instant the user navigates away — regardless of tab state.
+  bool _isScreenActive = true;
+
+  bool get _isCurrentRoute {
+    final route = _modalRoute;
+    if (route == null) return _isScreenActive;
+    return route.isCurrent && _isScreenActive;
+  }
 
   String? get _videoUrl {
     for (final u in widget.post.mediaUrls) {
@@ -993,6 +1144,12 @@ class _VideoPageState extends State<_VideoPage>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    FeedVideoPlaybackCoordinator.registerPauseCallback(
+      _pauseFromPlaybackCoordinator,
+    );
+    FeedVideoPlaybackCoordinator.playbackAllowed.addListener(
+      _onPlaybackPermissionChanged,
+    );
     _viewRecorded = widget.post.isViewedByMe;
     if (widget.isActive) {
       _cancelDeferredDispose();
@@ -1013,7 +1170,6 @@ class _VideoPageState extends State<_VideoPage>
       appRouteObserver.subscribe(this, route);
     }
 
-    _cachedLocation = GoRouterState.of(context).matchedLocation;
     _syncPlayback();
   }
 
@@ -1058,56 +1214,70 @@ class _VideoPageState extends State<_VideoPage>
     _syncPlayback();
   }
 
-  bool get _isCurrentRoute {
-    if (!mounted) return false;
-    final route = ModalRoute.of(context);
-    final isModalCurrent = route?.isCurrent ?? true;
-    final isHomeRoute =
-        _cachedLocation == '/' || _cachedLocation.startsWith('/home');
-    return isModalCurrent && isHomeRoute;
+  bool get _isFeedPlaybackAllowed =>
+      FeedVideoPlaybackCoordinator.playbackAllowed.value;
+
+  bool get _shouldPlay =>
+      widget.isActive && _isScreenActive && _isFeedPlaybackAllowed;
+
+  void _pauseFromPlaybackCoordinator() {
+    _ctrl?.pause();
+    _syncViewTracking();
+  }
+
+  void _onPlaybackPermissionChanged() {
+    if (!mounted) return;
+    if (!_isFeedPlaybackAllowed) {
+      _pauseFromPlaybackCoordinator();
+      return;
+    }
+    _syncPlayback();
   }
 
   void _syncPlayback() {
     final ctrl = _ctrl;
     if (!_ready || ctrl == null) {
-      if (widget.isActive && _ctrl == null && !_error) {
+      if (_shouldPlay && _ctrl == null && !_error) {
         _initController();
       }
       _syncViewTracking();
       return;
     }
 
-    final shouldPlay = widget.isActive && _isCurrentRoute;
-    if (shouldPlay) {
-      if (!ctrl.value.isPlaying) {
-        ctrl.play();
-      }
+    if (_shouldPlay) {
+      if (!ctrl.value.isPlaying) ctrl.play();
     } else {
-      if (ctrl.value.isPlaying) {
-        ctrl.pause();
-      }
+      if (ctrl.value.isPlaying) ctrl.pause();
     }
     _syncViewTracking();
   }
 
   @override
   void didPush() {
+    // This route just became visible (initial push or came back into view).
+    _isScreenActive = true;
     _syncPlayback();
   }
 
   @override
   void didPushNext() {
+    // Another route was pushed on top — pause immediately, no conditions.
+    _isScreenActive = false;
     _ctrl?.pause();
     _syncViewTracking();
   }
 
   @override
   void didPopNext() {
+    // The route on top was popped and we're visible again — resume.
+    _isScreenActive = true;
     _syncPlayback();
   }
 
   @override
   void didPop() {
+    // This route is being popped — pause.
+    _isScreenActive = false;
     _ctrl?.pause();
     _syncViewTracking();
   }
@@ -1126,8 +1296,9 @@ class _VideoPageState extends State<_VideoPage>
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached) {
-      _resumeOnForeground =
-          widget.isActive && (_ctrl?.value.isPlaying ?? false);
+      // Remember whether we were playing so we can resume when foregrounded —
+      // but only if we should be playing (tab + screen both active).
+      _resumeOnForeground = _shouldPlay && (_ctrl?.value.isPlaying ?? false);
       _ctrl?.pause();
       _syncViewTracking();
     }
@@ -1340,10 +1511,9 @@ class _VideoPageState extends State<_VideoPage>
 
     final wasAlreadySaved = widget.post.isSavedByMe;
     if (wasAlreadySaved && _offlineReady) {
-      await widget.cubit.toggleSavePost(widget.post.id);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Removed from saved posts.')),
+        const SnackBar(content: Text('Already saved for offline viewing.')),
       );
       return;
     }
@@ -1712,6 +1882,12 @@ class _VideoPageState extends State<_VideoPage>
   void dispose() {
     _cancelDeferredDispose();
     _cancelViewRecordTimer();
+    FeedVideoPlaybackCoordinator.playbackAllowed.removeListener(
+      _onPlaybackPermissionChanged,
+    );
+    FeedVideoPlaybackCoordinator.unregisterPauseCallback(
+      _pauseFromPlaybackCoordinator,
+    );
     WidgetsBinding.instance.removeObserver(this);
     if (_modalRoute is PageRoute<dynamic>) {
       appRouteObserver.unsubscribe(this);
@@ -1738,7 +1914,10 @@ class _VideoPageState extends State<_VideoPage>
       onTap: () {
         // Toggle play/pause on tap
         if (_ctrl == null) return;
-        if (!_isCurrentRoute || !widget.isActive) return;
+        if (!_isCurrentRoute || !widget.isActive || !_isFeedPlaybackAllowed) {
+          _ctrl!.pause();
+          return;
+        }
         if (_ctrl!.value.isPlaying) {
           _ctrl!.pause();
         } else {
@@ -1790,8 +1969,26 @@ class _VideoPageState extends State<_VideoPage>
                 gradient: LinearGradient(
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
-                  stops: [0.45, 1.0],
-                  colors: [Colors.transparent, Colors.black87],
+                  stops: [0.0, 0.35, 0.7, 1.0],
+                  colors: [
+                    Colors.transparent,
+                    Colors.transparent,
+                    Color(0x88000000),
+                    Color(0xDD000000),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          // ── Top gradient for status bar readability ───────────────────────
+          const Positioned.fill(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  stops: [0.0, 0.15],
+                  colors: [Color(0x55000000), Colors.transparent],
                 ),
               ),
             ),
@@ -1839,10 +2036,11 @@ class _VideoPageState extends State<_VideoPage>
                           Flexible(
                             child: Text(
                               post.authorName ?? 'Unknown',
-                              style: GoogleFonts.plusJakartaSans(
+                              style: GoogleFonts.spaceGrotesk(
                                 color: Colors.white,
-                                fontWeight: FontWeight.w700,
+                                fontWeight: FontWeight.w800,
                                 fontSize: 14,
+                                letterSpacing: 0.1,
                               ),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
@@ -1877,10 +2075,12 @@ class _VideoPageState extends State<_VideoPage>
                         Expanded(
                           child: Text(
                             post.title,
-                            style: GoogleFonts.plusJakartaSans(
+                            style: GoogleFonts.spaceGrotesk(
                               color: Colors.white,
-                              fontWeight: FontWeight.w700,
-                              fontSize: 16,
+                              fontWeight: FontWeight.w800,
+                              fontSize: 17,
+                              letterSpacing: -0.2,
+                              height: 1.25,
                             ),
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
@@ -1941,7 +2141,7 @@ class _VideoPageState extends State<_VideoPage>
               top: 96,
               bottom: 28,
               child: SizedBox(
-                width: 48,
+                width: 62,
                 child: SingleChildScrollView(
                   reverse: true,
                   physics: const BouncingScrollPhysics(),
@@ -1995,26 +2195,34 @@ class _VideoPageState extends State<_VideoPage>
                                   : null,
                             ),
                             const SizedBox(height: 3),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 6, vertical: 1.5),
-                              decoration: BoxDecoration(
-                                color: post.isFollowingAuthor
-                                    ? Colors.white24
-                                    : AppColors.danger,
-                                borderRadius: BorderRadius.circular(
-                                    AppDimensions.radiusFull),
-                              ),
-                              child: Text(
-                                isOwnPost
-                                    ? 'You'
-                                    : (post.isFollowingAuthor
-                                        ? 'Following'
-                                        : 'Follow'),
-                                style: GoogleFonts.plusJakartaSans(
-                                  fontSize: 9,
-                                  fontWeight: FontWeight.w700,
-                                  color: Colors.white,
+                            Transform.translate(
+                              offset: const Offset(-4, 0),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 8, vertical: 1.5),
+                                decoration: BoxDecoration(
+                                  color: isOwnPost
+                                      ? Colors.white24
+                                      : (post.isFollowingAuthor
+                                          ? const Color(0xFF1D4ED8)
+                                          : const Color(0xFF2563EB)),
+                                  borderRadius: BorderRadius.circular(
+                                      AppDimensions.radiusFull),
+                                ),
+                                child: Text(
+                                  isOwnPost
+                                      ? 'You'
+                                      : (post.isFollowingAuthor
+                                          ? 'Following'
+                                          : 'Follow'),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.visible,
+                                  softWrap: false,
+                                  style: GoogleFonts.plusJakartaSans(
+                                    fontSize: 9,
+                                    fontWeight: FontWeight.w700,
+                                    color: Colors.white,
+                                  ),
                                 ),
                               ),
                             ),
@@ -2063,21 +2271,15 @@ class _VideoPageState extends State<_VideoPage>
                         },
                       ),
                       const SizedBox(height: 12),
-                      _VideoActionBtn(
-                        icon: _savingOffline
-                            ? Icons.downloading_rounded
-                            : _offlineReady
-                                ? Icons.download_done_rounded
-                                : post.isSavedByMe
-                                    ? Icons.bookmark_rounded
-                                    : Icons.bookmark_border_rounded,
+                        _VideoActionBtn(
+                        icon: post.isSavedByMe || _offlineReady
+                          ? Icons.bookmark_rounded
+                          : Icons.bookmark_border_rounded,
                         label: _savingOffline
-                            ? 'Saving'
-                            : _offlineReady
-                                ? 'Offline'
-                                : post.isSavedByMe
-                                    ? 'Saved'
-                                    : 'Save',
+                          ? 'Saving'
+                          : (post.isSavedByMe || _offlineReady)
+                            ? 'Saved'
+                            : 'Save',
                         color: post.isSavedByMe || _offlineReady
                             ? AppColors.primary
                             : Colors.white.withValues(alpha: 0.9),
@@ -2233,7 +2435,7 @@ class _PhotoFeedTab extends StatelessWidget {
         physics: const BouncingScrollPhysics(
           parent: AlwaysScrollableScrollPhysics(),
         ),
-        padding: const EdgeInsets.only(top: 96, bottom: 24),
+        padding: const EdgeInsets.only(top: 138, bottom: 24),
         itemCount: itemCount,
         itemBuilder: (ctx, i) {
           // ── Collaborator strip ──────────────────────────────────────────
@@ -2756,7 +2958,11 @@ class _InstaPhotoCardState extends State<_InstaPhotoCard>
                         children: [
                           TextSpan(
                             text: '${post.authorName ?? 'Unknown'}  ',
-                            style: const TextStyle(fontWeight: FontWeight.w800),
+                            style: GoogleFonts.spaceGrotesk(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 13,
+                              color: isDark ? Colors.white : Colors.black87,
+                            ),
                           ),
                           TextSpan(
                             text: post.title,
@@ -2846,17 +3052,21 @@ class _InstaActionBarState extends State<_InstaActionBar>
     super.initState();
     _likeAnim = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 320),
+      duration: const Duration(milliseconds: 420),
     );
     _likeScale = TweenSequence<double>([
       TweenSequenceItem(
-          tween: Tween(begin: 1.0, end: 1.45)
+          tween: Tween(begin: 1.0, end: 1.65)
               .chain(CurveTween(curve: Curves.easeOut)),
-          weight: 50),
+          weight: 35),
       TweenSequenceItem(
-          tween: Tween(begin: 1.45, end: 1.0)
-              .chain(CurveTween(curve: Curves.elasticIn)),
-          weight: 50),
+          tween: Tween(begin: 1.65, end: 0.85)
+              .chain(CurveTween(curve: Curves.easeIn)),
+          weight: 25),
+      TweenSequenceItem(
+          tween: Tween(begin: 0.85, end: 1.0)
+              .chain(CurveTween(curve: Curves.elasticOut)),
+          weight: 40),
     ]).animate(_likeAnim);
   }
 
@@ -2886,12 +3096,14 @@ class _InstaActionBarState extends State<_InstaActionBar>
     required VoidCallback? onTap,
     Color? labelColor,
   }) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final defaultColor = isDark ? Colors.white60 : AppColors.textSecondaryLight;
     return Expanded(
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 10),
+          padding: const EdgeInsets.symmetric(vertical: 9),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -2901,10 +3113,10 @@ class _InstaActionBarState extends State<_InstaActionBar>
                 label,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: GoogleFonts.plusJakartaSans(
+                style: GoogleFonts.spaceGrotesk(
                   fontSize: 10,
                   fontWeight: FontWeight.w700,
-                  color: labelColor ?? AppColors.textSecondaryLight,
+                  color: labelColor ?? defaultColor,
                 ),
               ),
             ],
@@ -2921,16 +3133,16 @@ class _InstaActionBarState extends State<_InstaActionBar>
     final isFollowing = post.isFollowingAuthor;
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
-    // Thin divider above the action bar
     final dividerColor = isDark
         ? Colors.white.withValues(alpha: 0.07)
-        : Colors.black.withValues(alpha: 0.06);
+        : Colors.black.withValues(alpha: 0.05);
+    final iconColor = isDark ? Colors.white70 : AppColors.textSecondaryLight;
 
     return Column(
       children: [
         Divider(height: 1, color: dividerColor),
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 4),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -2940,7 +3152,7 @@ class _InstaActionBarState extends State<_InstaActionBar>
                   behavior: HitTestBehavior.opaque,
                   onTap: isOwn ? null : _handleLike,
                   child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    padding: const EdgeInsets.symmetric(vertical: 9),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
@@ -2950,10 +3162,9 @@ class _InstaActionBarState extends State<_InstaActionBar>
                             post.isLikedByMe
                                 ? Icons.favorite_rounded
                                 : Icons.favorite_border_rounded,
-                            size: 22,
-                            color: post.isLikedByMe
-                                ? Colors.redAccent
-                                : AppColors.textSecondaryLight,
+                            size: 23,
+                            color:
+                                post.isLikedByMe ? Colors.redAccent : iconColor,
                           ),
                         ),
                         const SizedBox(height: 4),
@@ -2961,12 +3172,11 @@ class _InstaActionBarState extends State<_InstaActionBar>
                           post.likeCount > 0
                               ? _compact(post.likeCount)
                               : 'Like',
-                          style: GoogleFonts.plusJakartaSans(
+                          style: GoogleFonts.spaceGrotesk(
                             fontSize: 10,
                             fontWeight: FontWeight.w700,
-                            color: post.isLikedByMe
-                                ? Colors.redAccent
-                                : AppColors.textSecondaryLight,
+                            color:
+                                post.isLikedByMe ? Colors.redAccent : iconColor,
                           ),
                         ),
                       ],
@@ -2977,11 +3187,8 @@ class _InstaActionBarState extends State<_InstaActionBar>
 
               // ── Comment ─────────────────────────────────────────────
               _btn(
-                icon: const Icon(
-                  Icons.chat_bubble_outline_rounded,
-                  size: 22,
-                  color: AppColors.textSecondaryLight,
-                ),
+                icon:
+                    Icon(Icons.chat_bubble_rounded, size: 22, color: iconColor),
                 label: post.commentCount > 0
                     ? _compact(post.commentCount)
                     : 'Comment',
@@ -2992,11 +3199,7 @@ class _InstaActionBarState extends State<_InstaActionBar>
 
               // ── Share ───────────────────────────────────────────────
               _btn(
-                icon: const Icon(
-                  Icons.near_me_outlined,
-                  size: 22,
-                  color: AppColors.textSecondaryLight,
-                ),
+                icon: Icon(Icons.send_rounded, size: 21, color: iconColor),
                 label: 'Share',
                 onTap: () => Share.share(
                   '${post.title}\n\n${post.description ?? ''}\n\nShared from MUST StarTrack',
@@ -3006,11 +3209,8 @@ class _InstaActionBarState extends State<_InstaActionBar>
 
               // ── More ────────────────────────────────────────────────
               _btn(
-                icon: const Icon(
-                  Icons.more_horiz_rounded,
-                  size: 22,
-                  color: AppColors.textSecondaryLight,
-                ),
+                icon:
+                    Icon(Icons.more_horiz_rounded, size: 22, color: iconColor),
                 label: 'More',
                 onTap: () =>
                     _showMoreSheet(context, post, widget.cubit, widget.isGuest),
@@ -3023,9 +3223,7 @@ class _InstaActionBarState extends State<_InstaActionBar>
                       ? Icons.bookmark_rounded
                       : Icons.bookmark_border_rounded,
                   size: 22,
-                  color: post.isSavedByMe
-                      ? AppColors.primary
-                      : AppColors.textSecondaryLight,
+                  color: post.isSavedByMe ? AppColors.primary : iconColor,
                 ),
                 label: post.isSavedByMe ? 'Saved' : 'Save',
                 labelColor: post.isSavedByMe ? AppColors.primary : null,
@@ -3051,22 +3249,41 @@ class _InstaActionBarState extends State<_InstaActionBar>
                             });
                           },
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      padding: const EdgeInsets.symmetric(vertical: 9),
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Container(
                             padding: const EdgeInsets.symmetric(
-                                horizontal: 10, vertical: 4),
+                                horizontal: 11, vertical: 5),
                             decoration: BoxDecoration(
-                              color: isFollowing
-                                  ? AppColors.primaryTint10
-                                  : AppColors.primary,
+                              gradient: isFollowing
+                                  ? null
+                                  : const LinearGradient(
+                                      colors: [
+                                        AppColors.primary,
+                                        Color(0xFF2563EB)
+                                      ],
+                                      begin: Alignment.topLeft,
+                                      end: Alignment.bottomRight,
+                                    ),
+                              color:
+                                  isFollowing ? AppColors.primaryTint10 : null,
                               borderRadius: BorderRadius.circular(999),
+                              boxShadow: isFollowing
+                                  ? null
+                                  : [
+                                      BoxShadow(
+                                        color: AppColors.primary
+                                            .withValues(alpha: 0.3),
+                                        blurRadius: 8,
+                                        offset: const Offset(0, 2),
+                                      ),
+                                    ],
                             ),
                             child: Text(
-                              isFollowing ? 'Following' : 'Follow',
-                              style: GoogleFonts.plusJakartaSans(
+                              isFollowing ? '✓ Following' : '+ Follow',
+                              style: GoogleFonts.spaceGrotesk(
                                 fontSize: 10,
                                 fontWeight: FontWeight.w700,
                                 color: isFollowing
@@ -3134,7 +3351,7 @@ class _ShowcaseFeedTab extends StatelessWidget {
         physics: const BouncingScrollPhysics(
           parent: AlwaysScrollableScrollPhysics(),
         ),
-        padding: const EdgeInsets.fromLTRB(12, 98, 12, 24),
+        padding: const EdgeInsets.fromLTRB(12, 138, 12, 24),
         itemCount: itemCount,
         itemBuilder: (ctx, i) {
           if (i == ctaAt) {
@@ -3198,95 +3415,124 @@ class _ShowcaseCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final accent = _accentFor(post.category);
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final cardBg = isDark ? const Color(0xFF1A1D26) : Colors.white;
+    final subtleAccentBg = accent.withValues(alpha: isDark ? 0.08 : 0.04);
 
     return GestureDetector(
       onTap: () => _openPostDetails(context, post, context.read<FeedCubit>()),
       child: Container(
         decoration: BoxDecoration(
-          color: isDark ? AppColors.surfaceDark : Colors.white,
-          borderRadius: BorderRadius.circular(AppDimensions.radiusLg),
+          color: cardBg,
+          borderRadius: BorderRadius.circular(16),
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withValues(alpha: 0.05),
-              blurRadius: 10,
-              offset: const Offset(0, 3),
+              color: isDark
+                  ? Colors.black.withValues(alpha: 0.3)
+                  : Colors.black.withValues(alpha: 0.07),
+              blurRadius: 16,
+              offset: const Offset(0, 4),
+            ),
+            BoxShadow(
+              color: accent.withValues(alpha: isDark ? 0.12 : 0.06),
+              blurRadius: 20,
+              offset: const Offset(0, 6),
             ),
           ],
+          border: Border.all(
+            color: isDark
+                ? Colors.white.withValues(alpha: 0.06)
+                : accent.withValues(alpha: 0.08),
+            width: 1,
+          ),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Coloured accent top bar + type badge
+            // ── Gradient accent top bar ───────────────────────────────────
             Container(
-              height: 5,
+              height: 4,
               decoration: BoxDecoration(
-                color: accent,
+                gradient: LinearGradient(
+                  colors: [accent, accent.withValues(alpha: 0.5)],
+                  begin: Alignment.centerLeft,
+                  end: Alignment.centerRight,
+                ),
                 borderRadius: const BorderRadius.vertical(
-                    top: Radius.circular(AppDimensions.radiusLg)),
+                  top: Radius.circular(16),
+                ),
               ),
             ),
+            // ── Subtle tinted background for header area ──────────────────
+            Container(
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+              decoration: BoxDecoration(color: subtleAccentBg),
+              child: Row(
+                children: [
+                  Expanded(
+                    child:
+                        _AuthorRow(post: post, cubit: cubit, isGuest: isGuest),
+                  ),
+                  const SizedBox(width: 8),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: accent.withValues(alpha: 0.15),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: accent.withValues(alpha: 0.3),
+                        width: 1,
+                      ),
+                    ),
+                    child: Text(
+                      _postTypeLabel(post),
+                      style: GoogleFonts.spaceGrotesk(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w800,
+                        color: accent,
+                        letterSpacing: 0.3,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            // ── Content area ─────────────────────────────────────────────
             Padding(
               padding: const EdgeInsets.fromLTRB(14, 12, 14, 0),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // Author row + type badge
-                  Row(
-                    children: [
-                      Expanded(
-                          child: _AuthorRow(
-                              post: post, cubit: cubit, isGuest: isGuest)),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 8, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: _postTypeTint(post),
-                          borderRadius:
-                              BorderRadius.circular(AppDimensions.radiusFull),
-                        ),
-                        child: Text(
-                          _postTypeLabel(post),
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 10,
-                            fontWeight: FontWeight.w700,
-                            color: _postTypeAccent(post),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  // Title
                   Text(
                     post.title,
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 16,
+                    style: GoogleFonts.spaceGrotesk(
+                      fontSize: 17,
                       fontWeight: FontWeight.w800,
-                      height: 1.3,
+                      height: 1.25,
+                      letterSpacing: -0.3,
                     ),
                     maxLines: 3,
                     overflow: TextOverflow.ellipsis,
                   ),
                   if (post.description != null &&
                       post.description!.isNotEmpty) ...[
-                    const SizedBox(height: 6),
+                    const SizedBox(height: 7),
                     Text(
                       post.description!,
                       style: GoogleFonts.plusJakartaSans(
                         fontSize: 13,
                         color: AppColors.textSecondaryLight,
-                        height: 1.45,
+                        height: 1.5,
                       ),
                       maxLines: 3,
                       overflow: TextOverflow.ellipsis,
                     ),
                   ],
                   const SizedBox(height: 10),
-                  // Skills/tags chips
                   if (post.skillsUsed.isNotEmpty || post.tags.isNotEmpty)
                     Wrap(
                       spacing: 6,
-                      runSpacing: 4,
+                      runSpacing: 5,
                       children: [
                         ...post.skillsUsed.take(3).map(
                             (s) => _TagChip(s, color: accent, dark: false)),
@@ -3296,23 +3542,37 @@ class _ShowcaseCard extends StatelessWidget {
                       ],
                     ),
                   if (post.opportunityDeadline != null) ...[
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        const Icon(Icons.schedule_rounded,
-                            size: 13, color: AppColors.textSecondaryLight),
-                        const SizedBox(width: 4),
-                        Text(
-                          '${post.type == 'advert' ? 'Runs until' : 'Deadline'}: ${_formatDate(post.opportunityDeadline!)}',
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 11,
-                            color: AppColors.textSecondaryLight,
-                          ),
+                    const SizedBox(height: 10),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: AppColors.warning.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: AppColors.warning.withValues(alpha: 0.3),
+                          width: 1,
                         ),
-                      ],
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.access_time_rounded,
+                              size: 13, color: AppColors.warning),
+                          const SizedBox(width: 5),
+                          Text(
+                            '${post.type == 'advert' ? 'Runs until' : 'Deadline'}: ${_formatDate(post.opportunityDeadline!)}',
+                            style: GoogleFonts.spaceGrotesk(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.warning,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ],
-                  const SizedBox(height: 2),
+                  const SizedBox(height: 8),
                   Text(
                     timeago.format(post.createdAt),
                     style: GoogleFonts.plusJakartaSans(
@@ -3336,7 +3596,7 @@ class _ShowcaseCard extends StatelessWidget {
 // Shared widgets
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// Author row: avatar, name, time ago, optional follow button
+/// Author row: avatar + name + time (no follow button — that lives in the action bar)
 class _AuthorRow extends StatelessWidget {
   final PostModel post;
   final FeedCubit cubit;
@@ -3377,9 +3637,10 @@ class _AuthorRow extends StatelessWidget {
               children: [
                 Text(
                   post.authorName ?? 'Unknown',
-                  style: GoogleFonts.plusJakartaSans(
+                  style: GoogleFonts.spaceGrotesk(
                     fontSize: 13,
-                    fontWeight: FontWeight.w700,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.1,
                   ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -3394,7 +3655,6 @@ class _AuthorRow extends StatelessWidget {
               ],
             ),
           ),
-          _SmallFollowButton(post: post, isGuest: isGuest),
         ],
       ),
     );
@@ -3424,7 +3684,7 @@ class _PostActionBarState extends State<_PostActionBar> {
     final isOwnPost = currentUserId == widget.post.authorId;
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(6, 4, 6, 8),
+      padding: const EdgeInsets.fromLTRB(4, 4, 4, 8),
       child: Row(
         children: [
           _ActionBarBtn(
@@ -3447,7 +3707,7 @@ class _PostActionBarState extends State<_PostActionBar> {
               }
             },
           ),
-          const SizedBox(width: 4),
+          const SizedBox(width: 2),
           // Like
           _ActionBarBtn(
             icon: widget.post.isLikedByMe
@@ -3466,10 +3726,10 @@ class _PostActionBarState extends State<_PostActionBar> {
               }
             },
           ),
-          const SizedBox(width: 4),
+          const SizedBox(width: 2),
           // Comment
           _ActionBarBtn(
-            icon: Icons.chat_bubble_outline_rounded,
+            icon: Icons.chat_bubble_rounded,
             label: _compact(widget.post.commentCount),
             color: AppColors.textSecondaryLight,
             enabled: true,
@@ -3477,10 +3737,10 @@ class _PostActionBarState extends State<_PostActionBar> {
                 ? _promptLogin(context)
                 : _showCommentSheet(context, widget.post, widget.cubit),
           ),
-          const SizedBox(width: 4),
-          // Share
+          const SizedBox(width: 2),
+          // Share — same icon as video/showcase tabs
           _ActionBarBtn(
-            icon: Icons.share_rounded,
+            icon: Icons.send_rounded,
             label: 'Share',
             color: AppColors.textSecondaryLight,
             enabled: true,
@@ -3494,7 +3754,7 @@ class _PostActionBarState extends State<_PostActionBar> {
           IconButton(
             iconSize: 20,
             padding: EdgeInsets.zero,
-            constraints: const BoxConstraints.tightFor(width: 36, height: 36),
+            constraints: const BoxConstraints.tightFor(width: 32, height: 36),
             icon: const Icon(Icons.more_horiz_rounded,
                 color: AppColors.textSecondaryLight),
             onPressed: () => _showMoreSheet(
@@ -3540,16 +3800,34 @@ class _SmallFollowButtonState extends State<_SmallFollowButton> {
               });
             },
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
         decoration: BoxDecoration(
-          color: isFollowing ? Colors.white24 : Colors.white,
+          gradient: isFollowing
+              ? null
+              : const LinearGradient(
+                  colors: [Color(0xFFFFFFFF), Color(0xFFF0F4FF)],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+          color: isFollowing ? Colors.white24 : null,
           borderRadius: BorderRadius.circular(AppDimensions.radiusFull),
+          border:
+              isFollowing ? Border.all(color: Colors.white38, width: 1) : null,
+          boxShadow: isFollowing
+              ? null
+              : [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.2),
+                    blurRadius: 6,
+                    offset: const Offset(0, 2),
+                  ),
+                ],
         ),
         child: Text(
-          isFollowing ? 'Following' : '+ Follow',
-          style: GoogleFonts.plusJakartaSans(
+          isFollowing ? '✓ Following' : '+ Follow',
+          style: GoogleFonts.spaceGrotesk(
             fontSize: 11,
-            fontWeight: FontWeight.w700,
+            fontWeight: FontWeight.w800,
             color: isFollowing ? Colors.white : AppColors.primary,
           ),
         ),
@@ -3607,7 +3885,7 @@ class _PhotoWidget extends StatelessWidget {
   }
 }
 
-/// Small colour tag chip
+/// Small colour tag chip — modern pill style
 class _TagChip extends StatelessWidget {
   final String label;
   final Color color;
@@ -3619,25 +3897,34 @@ class _TagChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
       decoration: BoxDecoration(
-        color: dark ? Colors.white24 : color.withValues(alpha: 0.12),
+        color: dark
+            ? Colors.white.withValues(alpha: 0.15)
+            : color.withValues(alpha: 0.1),
         borderRadius: BorderRadius.circular(AppDimensions.radiusFull),
+        border: Border.all(
+          color: dark
+              ? Colors.white.withValues(alpha: 0.2)
+              : color.withValues(alpha: 0.25),
+          width: 0.8,
+        ),
       ),
       child: Text(
         label,
-        style: GoogleFonts.plusJakartaSans(
+        style: GoogleFonts.spaceGrotesk(
           fontSize: 10,
-          fontWeight: FontWeight.w600,
+          fontWeight: FontWeight.w700,
           color: dark ? Colors.white : color,
+          letterSpacing: 0.2,
         ),
       ),
     );
   }
 }
 
-/// Action bar icon+label button
-class _ActionBarBtn extends StatelessWidget {
+/// Action bar icon+label button — modern pill style
+class _ActionBarBtn extends StatefulWidget {
   final IconData icon;
   final String label;
   final Color color;
@@ -3653,34 +3940,75 @@ class _ActionBarBtn extends StatelessWidget {
   });
 
   @override
+  State<_ActionBarBtn> createState() => _ActionBarBtnState();
+}
+
+class _ActionBarBtnState extends State<_ActionBarBtn>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  late final Animation<double> _scale;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+        vsync: this, duration: const Duration(milliseconds: 100));
+    _scale = Tween(begin: 1.0, end: 0.88)
+        .animate(CurvedAnimation(parent: _ctrl, curve: Curves.easeOut));
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final effectiveColor = enabled ? color : Colors.grey;
-    return InkWell(
-      onTap: enabled ? onTap : null,
-      borderRadius: BorderRadius.circular(AppDimensions.radiusSm),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 18, color: effectiveColor),
-            const SizedBox(width: 4),
-            Text(
-              label,
-              style: GoogleFonts.plusJakartaSans(
+    final effectiveColor = widget.enabled ? widget.color : Colors.grey;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bg = effectiveColor.withValues(alpha: isDark ? 0.14 : 0.09);
+
+    return GestureDetector(
+      onTapDown: widget.enabled ? (_) => _ctrl.forward() : null,
+      onTapUp: widget.enabled
+          ? (_) {
+              _ctrl.reverse();
+              widget.onTap();
+            }
+          : null,
+      onTapCancel: () => _ctrl.reverse(),
+      child: ScaleTransition(
+        scale: _scale,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 7),
+          decoration: BoxDecoration(
+            color: widget.enabled ? bg : Colors.transparent,
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(widget.icon, size: 17, color: effectiveColor),
+              const SizedBox(width: 5),
+              Text(
+                widget.label,
+                style: GoogleFonts.spaceGrotesk(
                   fontSize: 12,
                   color: effectiveColor,
-                  fontWeight: FontWeight.w600),
-            ),
-          ],
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
 }
 
-/// Video overlay action button (icon + caption)
-class _VideoActionBtn extends StatelessWidget {
+/// Video overlay action button (icon + caption) — glassy modern style
+class _VideoActionBtn extends StatefulWidget {
   final IconData icon;
   final String label;
   final Color color;
@@ -3698,30 +4026,91 @@ class _VideoActionBtn extends StatelessWidget {
   });
 
   @override
+  State<_VideoActionBtn> createState() => _VideoActionBtnState();
+}
+
+class _VideoActionBtnState extends State<_VideoActionBtn>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _pressCtrl;
+  late final Animation<double> _pressScale;
+
+  @override
+  void initState() {
+    super.initState();
+    _pressCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 120),
+      reverseDuration: const Duration(milliseconds: 200),
+    );
+    _pressScale = Tween<double>(begin: 1.0, end: 0.85).animate(
+      CurvedAnimation(parent: _pressCtrl, curve: Curves.easeOut),
+    );
+  }
+
+  @override
+  void dispose() {
+    _pressCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final effectiveColor = enabled ? color : Colors.grey;
+    final effectiveColor = widget.enabled ? widget.color : Colors.grey;
+    final isLiked = widget.color == Colors.redAccent ||
+        widget.color == Colors.red ||
+        widget.color == AppColors.primary;
 
     return GestureDetector(
-      onTap: enabled ? onTap : null,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 38,
-            height: 38,
-            decoration: const BoxDecoration(
-              color: Colors.black38,
-              shape: BoxShape.circle,
+      onTapDown: widget.enabled ? (_) => _pressCtrl.forward() : null,
+      onTapUp: widget.enabled
+          ? (_) {
+              _pressCtrl.reverse();
+              widget.onTap?.call();
+            }
+          : null,
+      onTapCancel: () => _pressCtrl.reverse(),
+      child: ScaleTransition(
+        scale: _pressScale,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 46,
+              height: 46,
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: 0.45),
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: Colors.white.withValues(alpha: 0.12),
+                  width: 1,
+                ),
+                boxShadow: widget.enabled && isLiked
+                    ? [
+                        BoxShadow(
+                          color: effectiveColor.withValues(alpha: 0.35),
+                          blurRadius: 12,
+                          spreadRadius: 1,
+                        ),
+                      ]
+                    : null,
+              ),
+              child: Icon(widget.icon,
+                  color: effectiveColor, size: widget.iconSize + 2),
             ),
-            child: Icon(icon, color: effectiveColor, size: iconSize),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            label,
-            style:
-                GoogleFonts.plusJakartaSans(color: effectiveColor, fontSize: 9),
-          ),
-        ],
+            const SizedBox(height: 4),
+            Text(
+              widget.label,
+              style: GoogleFonts.spaceGrotesk(
+                color: Colors.white.withValues(alpha: 0.9),
+                fontSize: 10,
+                fontWeight: FontWeight.w600,
+                shadows: const [
+                  Shadow(color: Colors.black54, blurRadius: 6),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -5287,32 +5676,17 @@ void _traceFeedAction({
 // ─────────────────────────────────────────────────────────────────────────────
 
 class _StaticFeedHeader extends StatelessWidget {
-  const _StaticFeedHeader();
+  final bool isSearching;
+  final TextEditingController searchCtrl;
+  final VoidCallback onSearchTap;
+  final VoidCallback onCloseSearch;
 
-  Future<void> _openHeaderSearch(BuildContext context) async {
-    final cubit = context.read<FeedCubit>();
-    final posts = cubit.state is FeedLoaded
-        ? (cubit.state as FeedLoaded).posts
-        : const <PostModel>[];
-
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (_) => FractionallySizedBox(
-        heightFactor: 0.94,
-        child: _FeedSearchSheet(
-          posts: posts,
-          cubit: cubit,
-          parentContext: context,
-        ),
-      ),
-    );
-  }
+  const _StaticFeedHeader({
+    required this.isSearching,
+    required this.searchCtrl,
+    required this.onSearchTap,
+    required this.onCloseSearch,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -5329,6 +5703,14 @@ class _StaticFeedHeader extends StatelessWidget {
             avatarImage = CachedNetworkImageProvider(photoUrl);
           }
         }
+        final isDark = Theme.of(context).brightness == Brightness.dark;
+        final searchFill =
+            isDark ? const Color(0xFF1A2230) : Theme.of(context).cardColor;
+        final searchBorder = isDark
+            ? AppColors.institutionalGreen.withValues(alpha: 0.55)
+            : AppColors.borderLight;
+        final searchTextColor =
+            isDark ? Colors.white : AppColors.textSecondaryLight;
 
         return Material(
           color:
@@ -5341,7 +5723,13 @@ class _StaticFeedHeader extends StatelessWidget {
                 padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
                 child: Row(
                   children: [
-                    if (isGuest)
+                    if (isSearching)
+                      IconButton(
+                        onPressed: onCloseSearch,
+                        icon: const Icon(Icons.arrow_back_rounded),
+                        tooltip: 'Back',
+                      )
+                    else if (isGuest)
                       TextButton(
                         onPressed: () => context.push(RouteNames.login),
                         style: TextButton.styleFrom(
@@ -5397,44 +5785,105 @@ class _StaticFeedHeader extends StatelessWidget {
                         ),
                       ),
                     const SizedBox(width: 8),
-                    Expanded(
-                      child: InkWell(
-                        borderRadius:
-                            BorderRadius.circular(AppDimensions.radiusFull),
-                        onTap: () => _openHeaderSearch(context),
-                        child: Container(
-                          height: 38,
-                          padding: const EdgeInsets.symmetric(horizontal: 12),
-                          decoration: BoxDecoration(
-                            color: Theme.of(context).cardColor,
-                            borderRadius:
-                                BorderRadius.circular(AppDimensions.radiusFull),
-                            border: Border.all(color: AppColors.borderLight),
+                    if (isSearching)
+                      Expanded(
+                        child: TextField(
+                          controller: searchCtrl,
+                          autofocus: true,
+                          textInputAction: TextInputAction.search,
+                          style: GoogleFonts.plusJakartaSans(
+                            color: searchTextColor,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
                           ),
-                          child: Row(
-                            children: [
-                              const Icon(Icons.search_rounded,
+                          cursorColor: isDark
+                              ? AppColors.institutionalGreen
+                              : AppColors.primary,
+                          decoration: InputDecoration(
+                            hintText: 'Search materials, projects, people',
+                            hintStyle: GoogleFonts.plusJakartaSans(
+                              color: searchTextColor.withValues(alpha: 0.75),
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                            ),
+                            prefixIcon: Icon(
+                              Icons.search_rounded,
+                              size: 18,
+                              color: searchTextColor,
+                            ),
+                            suffixIcon: searchCtrl.text.isNotEmpty
+                                ? IconButton(
+                                    onPressed: () => searchCtrl.clear(),
+                                    icon: Icon(
+                                      Icons.close_rounded,
+                                      color: searchTextColor,
+                                    ),
+                                  )
+                                : null,
+                            contentPadding:
+                                const EdgeInsets.symmetric(horizontal: 12),
+                            filled: true,
+                            fillColor: searchFill,
+                            enabledBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(
+                                AppDimensions.radiusFull,
+                              ),
+                              borderSide:
+                                  BorderSide(color: searchBorder, width: 1.1),
+                            ),
+                            focusedBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(
+                                AppDimensions.radiusFull,
+                              ),
+                              borderSide:
+                                  BorderSide(color: searchBorder, width: 1.3),
+                            ),
+                          ),
+                        ),
+                      )
+                    else
+                      Expanded(
+                        child: InkWell(
+                          borderRadius:
+                              BorderRadius.circular(AppDimensions.radiusFull),
+                          onTap: onSearchTap,
+                          child: Container(
+                            height: 38,
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                            decoration: BoxDecoration(
+                              color: searchFill,
+                              borderRadius: BorderRadius.circular(
+                                AppDimensions.radiusFull,
+                              ),
+                              border:
+                                  Border.all(color: searchBorder, width: 1.1),
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.search_rounded,
                                   size: 18,
-                                  color: AppColors.textSecondaryLight),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  'Search materials, projects, people',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: GoogleFonts.plusJakartaSans(
-                                    fontSize: 12,
-                                    color: AppColors.textSecondaryLight,
-                                    fontWeight: FontWeight.w600,
+                                  color: searchTextColor,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    'Search materials, projects, people',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: GoogleFonts.plusJakartaSans(
+                                      fontSize: 12,
+                                      color: searchTextColor,
+                                      fontWeight: FontWeight.w600,
+                                    ),
                                   ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                    if (!isGuest) ...[
+                    if (!isSearching && !isGuest) ...[
                       const SizedBox(width: 4),
                       IconButton(
                         constraints: const BoxConstraints.tightFor(
@@ -5483,17 +5932,30 @@ class _StaticFeedHeader extends StatelessWidget {
                         tooltip: 'Notifications',
                       ),
                     ],
-                    Builder(
-                      builder: (ctx) => IconButton(
-                        constraints: const BoxConstraints.tightFor(
-                            width: 34, height: 34),
-                        padding: EdgeInsets.zero,
-                        iconSize: 20,
-                        icon: const Icon(Icons.menu_rounded),
-                        onPressed: () => Scaffold.of(ctx).openEndDrawer(),
-                        tooltip: 'Settings',
+                    if (!isSearching)
+                      Builder(
+                        builder: (ctx) => IconButton(
+                          constraints: const BoxConstraints.tightFor(
+                              width: 34, height: 34),
+                          padding: EdgeInsets.zero,
+                          iconSize: 20,
+                          icon: const Icon(Icons.menu_rounded),
+                          onPressed: () => Scaffold.of(ctx).openEndDrawer(),
+                          tooltip: 'Settings',
+                        ),
+                      )
+                    else
+                      TextButton(
+                        onPressed: null,
+                        child: Text(
+                          'Search',
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.primary,
+                          ),
+                        ),
                       ),
-                    ),
                   ],
                 ),
               ),
@@ -5505,36 +5967,77 @@ class _StaticFeedHeader extends StatelessWidget {
   }
 }
 
-class _FeedSearchSheet extends StatefulWidget {
+class _InlineFeedSearchView extends StatelessWidget {
   final List<PostModel> posts;
   final FeedCubit cubit;
-  final BuildContext parentContext;
+  final TextEditingController searchCtrl;
 
-  const _FeedSearchSheet({
+  const _InlineFeedSearchView({
     required this.posts,
     required this.cubit,
+    required this.searchCtrl,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        Expanded(
+          child: _FeedSearchSheetBody(
+            posts: posts,
+            cubit: cubit,
+            searchCtrl: searchCtrl,
+            parentContext: context,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _FeedSearchSheetBody extends StatefulWidget {
+  final List<PostModel> posts;
+  final FeedCubit cubit;
+  final TextEditingController searchCtrl;
+  final BuildContext parentContext;
+
+  const _FeedSearchSheetBody({
+    required this.posts,
+    required this.cubit,
+    required this.searchCtrl,
     required this.parentContext,
   });
 
   @override
-  State<_FeedSearchSheet> createState() => _FeedSearchSheetState();
+  State<_FeedSearchSheetBody> createState() => _FeedSearchSheetBodyState();
 }
 
-class _FeedSearchSheetState extends State<_FeedSearchSheet> {
-  final _queryCtrl = TextEditingController();
+class _FeedSearchSheetBodyState extends State<_FeedSearchSheetBody> {
   Timer? _debounce;
   String _query = '';
   bool _loadingUsers = false;
   List<UserModel> _users = const <UserModel>[];
 
   @override
+  void initState() {
+    super.initState();
+    _query = widget.searchCtrl.text.trim();
+    widget.searchCtrl.addListener(_handleQueryChanged);
+    if (_query.isNotEmpty) {
+      unawaited(_searchUsers(_query));
+    }
+  }
+
+  @override
   void dispose() {
     _debounce?.cancel();
-    _queryCtrl.dispose();
+    widget.searchCtrl.removeListener(_handleQueryChanged);
     super.dispose();
   }
 
-  void _onQueryChanged(String value) {
+  void _handleQueryChanged() {
+    final value = widget.searchCtrl.text;
+    if (_query == value.trim()) return;
     setState(() => _query = value.trim());
     _debounce?.cancel();
     _debounce = Timer(const Duration(milliseconds: 260), () {
@@ -5623,14 +6126,12 @@ class _FeedSearchSheetState extends State<_FeedSearchSheet> {
   }
 
   Future<void> _openPost(PostModel post) async {
-    Navigator.of(context).pop();
     await _openPostDetails(widget.parentContext, post, widget.cubit);
   }
 
   Future<void> _openUser(UserModel user) async {
     final uid = user.id;
     if (uid.isEmpty) return;
-    Navigator.of(context).pop();
     widget.parentContext.push(RouteNames.profile.replaceFirst(':userId', uid));
   }
 
@@ -5650,39 +6151,7 @@ class _FeedSearchSheetState extends State<_FeedSearchSheet> {
       length: 6,
       child: Column(
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
-            child: Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _queryCtrl,
-                    autofocus: true,
-                    onChanged: _onQueryChanged,
-                    textInputAction: TextInputAction.search,
-                    decoration: InputDecoration(
-                      hintText: 'Search by keyword, user, hashtag...',
-                      prefixIcon: const Icon(Icons.search_rounded),
-                      suffixIcon: _query.isNotEmpty
-                          ? IconButton(
-                              onPressed: () {
-                                _queryCtrl.clear();
-                                _onQueryChanged('');
-                              },
-                              icon: const Icon(Icons.close_rounded),
-                            )
-                          : null,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 6),
-                IconButton(
-                  onPressed: () => Navigator.pop(context),
-                  icon: const Icon(Icons.close_rounded),
-                ),
-              ],
-            ),
-          ),
+          const SizedBox(height: 8),
           if (_query.isNotEmpty)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
@@ -6199,18 +6668,11 @@ class _FilterChipsState extends State<_FilterChips> {
                 ? _FeedTopFilterMode.search
                 : _FeedTopFilterMode.faculty);
 
-        // Video tab (0) = dark background → white text; others = light → dark text
-        final onDark = widget.currentTabIndex == 0;
+        // Filter controls now sit on a solid surface; use theme-driven contrast.
+        final onDark = Theme.of(context).brightness == Brightness.dark;
         final activeColor = onDark ? Colors.white : Colors.black87;
         final inactiveColor = onDark ? Colors.white70 : Colors.black54;
-        final textShadows = onDark
-            ? const <Shadow>[
-                Shadow(color: Colors.black54, blurRadius: 6),
-                Shadow(color: Colors.black26, blurRadius: 12),
-              ]
-            : const <Shadow>[
-                Shadow(color: Colors.white70, blurRadius: 4),
-              ];
+        const textShadows = <Shadow>[];
 
         return Column(
           children: [
@@ -6532,10 +6994,10 @@ class _FacultyDropdown extends StatelessWidget {
         hasSelection && options.contains(selected) ? selected : null;
 
     final bgColor = onDark
-        ? Colors.white.withValues(alpha: 0.08)
-        : Colors.black.withValues(alpha: 0.05);
+      ? Colors.white.withValues(alpha: 0.12)
+      : Colors.white;
     final textColor = onDark ? Colors.white : Colors.black87;
-    final hintColor = onDark ? Colors.white60 : Colors.black45;
+    final hintColor = onDark ? Colors.white70 : Colors.black54;
     final dropBg = onDark ? const Color(0xFF1A1A2E) : Colors.white;
     final iconColor = onDark ? Colors.white70 : Colors.black54;
 
@@ -6544,6 +7006,11 @@ class _FacultyDropdown extends StatelessWidget {
       decoration: BoxDecoration(
         color: bgColor,
         borderRadius: BorderRadius.circular(AppDimensions.radiusFull),
+        border: Border.all(
+          color: onDark
+              ? Colors.white.withValues(alpha: 0.18)
+              : Colors.black.withValues(alpha: 0.08),
+        ),
       ),
       child: DropdownButtonHideUnderline(
         child: DropdownButton<String>(
@@ -6604,40 +7071,43 @@ class _TopModeChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final aColor = activeColor ?? Colors.white;
     final iColor = inactiveColor ?? Colors.white70;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
 
     if (compact) {
       return InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(AppDimensions.radiusSm),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                label,
-                style: GoogleFonts.plusJakartaSans(
-                  fontSize: 15,
-                  fontWeight: active ? FontWeight.w800 : FontWeight.w600,
-                  color: active ? aColor : iColor,
-                  shadows: shadows,
-                ),
-              ),
-              const SizedBox(height: 3),
-              AnimatedContainer(
-                duration: const Duration(milliseconds: 220),
-                curve: Curves.easeOutCubic,
-                width: active ? 26 : 0,
-                height: 2,
-                decoration: BoxDecoration(
-                  color: aColor,
-                  borderRadius: BorderRadius.circular(AppDimensions.radiusFull),
-                  boxShadow: shadows != null
-                      ? [BoxShadow(color: shadows!.first.color, blurRadius: 4)]
-                      : null,
-                ),
-              ),
-            ],
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            color: active
+                ? (isDark
+                    ? Colors.white.withValues(alpha: 0.16)
+                    : const Color(0xFFE2E8F0))
+                : (isDark
+                    ? Colors.white.withValues(alpha: 0.08)
+                    : const Color(0xFFF8FAFC)),
+            borderRadius: BorderRadius.circular(AppDimensions.radiusFull),
+            border: Border.all(
+              color: active
+                  ? (isDark
+                      ? Colors.white.withValues(alpha: 0.28)
+                      : const Color(0xFFCBD5E1))
+                  : (isDark
+                      ? Colors.white.withValues(alpha: 0.14)
+                      : const Color(0xFFE2E8F0)),
+            ),
+          ),
+          child: Text(
+            label,
+            style: GoogleFonts.spaceGrotesk(
+              fontSize: 14,
+              fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+              color: active ? aColor : iColor,
+              shadows: shadows,
+            ),
           ),
         ),
       );
@@ -6854,13 +7324,13 @@ class _Chip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bgActive = onDark
-        ? Colors.white.withValues(alpha: 0.18)
-        : Colors.black.withValues(alpha: 0.10);
+      ? const Color(0xFF1D4ED8).withValues(alpha: 0.35)
+      : const Color(0xFFDBEAFE);
     final bgInactive = onDark
-        ? Colors.white.withValues(alpha: 0.08)
-        : Colors.black.withValues(alpha: 0.05);
-    final textActive = onDark ? Colors.white : Colors.black87;
-    final textInactive = onDark ? Colors.white70 : Colors.black54;
+      ? Colors.white.withValues(alpha: 0.12)
+      : const Color(0xFFF1F5F9);
+    final textActive = onDark ? Colors.white : const Color(0xFF1E3A8A);
+    final textInactive = onDark ? Colors.white : const Color(0xFF334155);
 
     return Padding(
       padding: const EdgeInsets.only(right: 6),
@@ -6871,6 +7341,15 @@ class _Chip extends StatelessWidget {
           decoration: BoxDecoration(
             color: active ? bgActive : bgInactive,
             borderRadius: BorderRadius.circular(AppDimensions.radiusFull),
+            border: Border.all(
+              color: active
+                  ? (onDark
+                      ? Colors.white.withValues(alpha: 0.28)
+                      : const Color(0xFF93C5FD))
+                  : (onDark
+                      ? Colors.white.withValues(alpha: 0.18)
+                      : const Color(0xFFE2E8F0)),
+            ),
           ),
           child: Text(
             label,
@@ -6902,7 +7381,7 @@ class _CollaboratorStripState extends State<_CollaboratorStrip> {
   PageController? _pageCtrl;
   int _currentIndex = 0;
   bool _showSwipeHint = false;
-  bool _collapsed = false;
+  bool _collapsed = _collaboratorStripCollapsed;
   Timer? _hintTimer;
 
   @override
@@ -7000,8 +7479,10 @@ class _CollaboratorStripState extends State<_CollaboratorStrip> {
                         tooltip: _collapsed
                             ? 'Show suggestions'
                             : 'Hide suggestions',
-                        onPressed: () =>
-                            setState(() => _collapsed = !_collapsed),
+                        onPressed: () => setState(() {
+                          _collapsed = !_collapsed;
+                          _collaboratorStripCollapsed = _collapsed;
+                        }),
                         icon: Icon(
                           _collapsed
                               ? Icons.expand_more_rounded
@@ -7434,34 +7915,61 @@ class _ErrorView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SingleChildScrollView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(24),
       physics: const AlwaysScrollableScrollPhysics(),
       child: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 360),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              const Icon(Icons.wifi_off_rounded,
-                  size: 56, color: AppColors.danger),
-              const SizedBox(height: 16),
-              Text('Could not load feed',
-                  style:
-                      GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w700)),
-              const SizedBox(height: 4),
-              Text(
-                message,
-                style: GoogleFonts.plusJakartaSans(
-                    fontSize: 12, color: AppColors.textSecondaryLight),
-                textAlign: TextAlign.center,
+          child: Container(
+            padding: const EdgeInsets.all(28),
+            decoration: BoxDecoration(
+              color: AppColors.danger.withValues(alpha: 0.06),
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(
+                color: AppColors.danger.withValues(alpha: 0.2),
+                width: 1,
               ),
-              const SizedBox(height: 16),
-              ElevatedButton.icon(
-                onPressed: onRetry,
-                icon: const Icon(Icons.refresh_rounded),
-                label: const Text('Retry'),
-              ),
-            ],
+            ),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: AppColors.danger.withValues(alpha: 0.1),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(Icons.wifi_off_rounded,
+                      size: 36, color: AppColors.danger),
+                ),
+                const SizedBox(height: 16),
+                Text('Could not load feed',
+                    style: GoogleFonts.spaceGrotesk(
+                        fontWeight: FontWeight.w800, fontSize: 16)),
+                const SizedBox(height: 6),
+                Text(
+                  message,
+                  style: GoogleFonts.plusJakartaSans(
+                      fontSize: 12, color: AppColors.textSecondaryLight),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 20),
+                FilledButton.icon(
+                  onPressed: onRetry,
+                  icon: const Icon(Icons.refresh_rounded, size: 16),
+                  label: Text('Try Again',
+                      style: GoogleFonts.spaceGrotesk(
+                          fontWeight: FontWeight.w700)),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppColors.danger,
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 24, vertical: 12),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12)),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -7477,10 +7985,46 @@ class _EndOfFeed extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.all(32),
       child: Center(
-        child: Text(
-          "You're all caught up! ✨",
-          style: GoogleFonts.plusJakartaSans(
-              fontSize: 14, color: AppColors.textSecondaryLight),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(
+                  colors: [Color(0xFFFFD700), Color(0xFFFF9500)],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+                borderRadius: BorderRadius.circular(16),
+                boxShadow: [
+                  BoxShadow(
+                    color: const Color(0xFFFFD700).withValues(alpha: 0.3),
+                    blurRadius: 12,
+                    offset: const Offset(0, 4),
+                  ),
+                ],
+              ),
+              child: const Icon(Icons.auto_awesome_rounded,
+                  color: Colors.white, size: 28),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              "You're all caught up!",
+              style: GoogleFonts.spaceGrotesk(
+                fontSize: 15,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Come back later for more',
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 12,
+                color: AppColors.textSecondaryLight,
+              ),
+            ),
+          ],
         ),
       ),
     );

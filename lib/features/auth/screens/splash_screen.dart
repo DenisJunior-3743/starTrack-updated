@@ -89,6 +89,7 @@ class _SplashScreenState extends State<SplashScreen>
   late final AnimationController _progressCtrl;
   late final AnimationController _shimmerCtrl;
   late final AnimationController _particleCtrl;
+  late final AnimationController _exitCtrl;
 
   // Logo animations
   late final Animation<double> _logoScale;
@@ -106,6 +107,10 @@ class _SplashScreenState extends State<SplashScreen>
   // Progress
   late final Animation<double> _progressValue;
   late final Animation<double> _progressFade;
+
+  // Exit transition
+  late final Animation<double> _exitFade;
+  late final Animation<double> _exitScale;
 
   // Field data
   late final List<_Star> _stars;
@@ -275,6 +280,19 @@ class _SplashScreenState extends State<SplashScreen>
       duration: const Duration(milliseconds: 1600),
     )..repeat();
 
+    _exitCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 520),
+    );
+
+    _exitFade = Tween<double>(begin: 1.0, end: 0.0).animate(
+      CurvedAnimation(parent: _exitCtrl, curve: Curves.easeInCubic),
+    );
+
+    _exitScale = Tween<double>(begin: 1.0, end: 1.07).animate(
+      CurvedAnimation(parent: _exitCtrl, curve: Curves.easeIn),
+    );
+
     _startSequence();
   }
 
@@ -307,6 +325,9 @@ class _SplashScreenState extends State<SplashScreen>
           }
         : RouteNames.home;
 
+    // Fade-out + zoom into the app before navigating
+    await _exitCtrl.forward();
+    if (!mounted) return;
     context.go(destination);
   }
 
@@ -320,6 +341,7 @@ class _SplashScreenState extends State<SplashScreen>
     _progressCtrl.dispose();
     _shimmerCtrl.dispose();
     _particleCtrl.dispose();
+    _exitCtrl.dispose();
     super.dispose();
   }
 
@@ -329,7 +351,17 @@ class _SplashScreenState extends State<SplashScreen>
 
     return Scaffold(
       backgroundColor: const Color(0xFF030B1F),
-      body: Container(
+      body: AnimatedBuilder(
+        animation: _exitCtrl,
+        builder: (context, child) => FadeTransition(
+          opacity: _exitFade,
+          child: Transform.scale(
+            scale: _exitScale.value,
+            alignment: Alignment.center,
+            child: child,
+          ),
+        ),
+        child: Container(
         width: double.infinity,
         height: double.infinity,
         decoration: const BoxDecoration(
@@ -844,6 +876,7 @@ class _SplashScreenState extends State<SplashScreen>
               ),
             ),
           ],
+        ),
         ),
       ),
     );

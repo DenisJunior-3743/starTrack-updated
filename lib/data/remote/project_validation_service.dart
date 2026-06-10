@@ -38,14 +38,25 @@ class ProjectValidationService {
         );
       }
       final result = _ProjectValidationResult.fromMap(payload);
+      final moderationStatus = result.moderationStatusFor(post);
+      final reviewStatus = switch (moderationStatus) {
+        ModerationStatus.approved => 'auto_approved',
+        ModerationStatus.rejected => 'auto_rejected',
+        ModerationStatus.pending => 'needs_human',
+      };
+      final findings = [
+        ...result.findings,
+        if (moderationStatus == ModerationStatus.pending)
+          'AI confidence or evidence was not strong enough for autonomous validation.',
+      ];
       return post.copyWith(
-        moderationStatus: ModerationStatus.pending,
+        moderationStatus: moderationStatus,
         trustScore: result.trustScore,
-        aiReviewStatus: 'completed',
+        aiReviewStatus: reviewStatus,
         aiDecision: result.decision,
         aiConfidence: result.confidence,
         aiScores: result.scores,
-        aiFindings: result.findings,
+        aiFindings: findings,
         aiEvidence: result.evidence,
         aiFinalTake: result.finalTake,
         aiMediaAnalysis: result.mediaAnalysis,
@@ -129,10 +140,30 @@ class _ProjectValidationResult {
 
   bool get shouldAutoApprove =>
       decision == 'approve' &&
-      confidence >= 0.86 &&
-      (scores['academic_relevance'] ?? 0) >= 75 &&
-      (scores['safety'] ?? 0) >= 85 &&
-      (scores['ownership_evidence'] ?? 0) >= 55;
+      confidence >= 0.88 &&
+      (scores['academic_relevance'] ?? 0) >= 78 &&
+      (scores['originality'] ?? 0) >= 70 &&
+      (scores['ownership_evidence'] ?? 0) >= 65 &&
+      (scores['safety'] ?? 0) >= 90 &&
+      (scores['completeness'] ?? 0) >= 70;
+
+  bool get shouldAutoReject {
+    if (decision != 'reject' || confidence < 0.82) return false;
+    return (scores['safety'] ?? 100) <= 55 ||
+        (scores['academic_relevance'] ?? 100) <= 40 ||
+        (scores['originality'] ?? 100) <= 35 ||
+        (scores['ownership_evidence'] ?? 100) <= 25;
+  }
+
+  ModerationStatus moderationStatusFor(PostModel post) {
+    if (shouldAutoApprove && _hasMeaningfulOwnershipEvidence(post)) {
+      return ModerationStatus.approved;
+    }
+    if (shouldAutoReject) {
+      return ModerationStatus.rejected;
+    }
+    return ModerationStatus.pending;
+  }
 
   int get trustScore {
     if (scores.isEmpty) return (confidence * 100).round().clamp(0, 100);
@@ -164,7 +195,8 @@ class _ProjectValidationResult {
               'Human review recommended.')
           .toString()
           .trim(),
-      mediaAnalysis: _toDynamicMap(map['mediaAnalysis'] ?? map['media_analysis']),
+      mediaAnalysis:
+          _toDynamicMap(map['mediaAnalysis'] ?? map['media_analysis']),
     );
   }
 
@@ -215,5 +247,16 @@ class _ProjectValidationResult {
       return value.map((key, item) => MapEntry(key.toString(), item));
     }
     return const {};
+  }
+
+  bool _hasMeaningfulOwnershipEvidence(PostModel post) {
+    final combined = [
+      ...post.ownershipAnswers.values,
+      ...post.contentValidationAnswers.values,
+      ...post.externalLinks.expand((link) => link.values),
+      post.youtubeUrl ?? '',
+    ].join(' ').trim();
+    if (combined.length >= 80) return true;
+    return post.mediaUrls.any((url) => url.trim().startsWith('http'));
   }
 }

@@ -215,6 +215,19 @@ class _OfflineVideoPlayerScreenState extends State<OfflineVideoPlayerScreen> {
       appBar: AppBar(
         backgroundColor: Colors.black,
         foregroundColor: Colors.white,
+        automaticallyImplyLeading: false,
+        leading: IconButton(
+          tooltip: 'Back',
+          icon: const Icon(Icons.arrow_back_rounded),
+          onPressed: () {
+            final navigator = Navigator.of(context);
+            if (navigator.canPop()) {
+              navigator.pop();
+              return;
+            }
+            Navigator.of(context, rootNavigator: true).maybePop();
+          },
+        ),
         title: Text(
           widget.title ?? 'Video',
           maxLines: 1,
@@ -247,9 +260,13 @@ class _OfflineVideoPlayerScreenState extends State<OfflineVideoPlayerScreen> {
                   : Column(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        AspectRatio(
-                          aspectRatio: controller.value.aspectRatio,
-                          child: VideoPlayer(controller),
+                        Flexible(
+                          child: Center(
+                            child: AspectRatio(
+                              aspectRatio: controller.value.aspectRatio,
+                              child: VideoPlayer(controller),
+                            ),
+                          ),
                         ),
                         const SizedBox(height: 16),
                         VideoProgressIndicator(

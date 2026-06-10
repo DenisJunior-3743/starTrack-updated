@@ -37,8 +37,11 @@ class SettingsDrawer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final isGuest = sl<AuthCubit>().currentUser == null;
-    final isAdmin = sl<AuthCubit>().isAdmin;
+    final authCubit = sl<AuthCubit>();
+    final currentUser = authCubit.currentUser;
+    final isGuest = currentUser == null;
+    final isStudent = currentUser?.isStudent ?? false;
+    final isAdmin = authCubit.isAdmin;
     // Resolve the router NOW while context is still active.
     // After Navigator.pop() closes the drawer the context is deactivated,
     // so GoRouter.maybeOf(context) would return null. Capturing the instance
@@ -95,6 +98,15 @@ class SettingsDrawer extends StatelessWidget {
                       resolvedRouter?.push(RouteNames.projects);
                     },
                   ),
+                if (isStudent)
+                  _DrawerTile(
+                    icon: Icons.analytics_outlined,
+                    label: 'Analytics',
+                    onTap: () {
+                      Scaffold.of(context).closeEndDrawer();
+                      resolvedRouter?.push(RouteNames.studentAnalytics);
+                    },
+                  ),
                 _DrawerTile(
                   icon: Icons.leaderboard_rounded,
                   label: 'View Ranks',
@@ -142,9 +154,7 @@ class SettingsDrawer extends StatelessWidget {
                     Scaffold.of(context).closeEndDrawer();
                     WidgetsBinding.instance.addPostFrameCallback((_) {
                       final rootCtx = resolvedRouter
-                          ?.routerDelegate
-                          .navigatorKey
-                          .currentContext;
+                          ?.routerDelegate.navigatorKey.currentContext;
                       if (rootCtx != null && rootCtx.mounted) {
                         _showAppFeedbackSheet(rootCtx);
                       }
@@ -327,8 +337,7 @@ class SettingsDrawer extends StatelessWidget {
       await sl<AuthCubit>().logout();
       resolvedRouter?.go(RouteNames.login);
     } catch (e) {
-      final errCtx =
-          resolvedRouter?.routerDelegate.navigatorKey.currentContext;
+      final errCtx = resolvedRouter?.routerDelegate.navigatorKey.currentContext;
       if (errCtx != null && errCtx.mounted) {
         ScaffoldMessenger.of(errCtx).showSnackBar(
           SnackBar(content: Text('Failed to send request: $e')),

@@ -57,7 +57,11 @@ import '../models/post_model.dart';
 import '../models/user_model.dart';
 import '../models/group_model.dart';
 import '../models/group_member_model.dart';
+import '../models/lecturer_student_rating_model.dart';
 import '../../core/router/route_guards.dart';
+
+const String _ownershipEvidenceFilesQuestion =
+    'Uploaded ownership evidence files (AI-readable links)';
 
 // ── Sync result ───────────────────────────────────────────────────────────────
 
@@ -828,9 +832,12 @@ class SyncService {
     }
 
     try {
-      await processPendingSync();
       await _syncRemoteMessages(currentUid);
       await _syncRemoteCollabRequests(currentUid);
+      unawaited(processPendingSync().catchError((Object error) {
+        debugPrint('[SyncService] background queue drain failed: $error');
+        return const SyncResult(processed: 0, failed: 0, remaining: 0);
+      }));
     } catch (error) {
       debugPrint('[SyncService] syncRealtimeInboxSlices failed: $error');
     }
@@ -1325,6 +1332,10 @@ class SyncService {
           return await _syncCourse(job);
         case 'recommendation_logs':
           return await _syncRecommendationLog(job);
+        case 'lecturer_student_ratings':
+          return await _syncLecturerStudentRating(job);
+        case 'activity_logs':
+          return await _syncActivityLog(job);
         default:
           // Unknown entity type — remove from queue to prevent blocking
           return true;
@@ -1341,23 +1352,25 @@ class SyncService {
   // ── User sync ─────────────────────────────────────────────────────────────
 
   Future<bool> _syncUser(SyncJob job) async {
-    final user = await _userDao.getUserById(job.entityId);
-    if (user == null) return true; // deleted locally → nothing to sync
-
     switch (job.operation) {
-      case 'create':
-      case 'update':
-        await _firestore.setUser(user);
-        return true;
       case 'delete':
-        // Users are never hard-deleted from Firestore — soft delete only
+        // Users are never hard-deleted from Firestore; hide them from admin
+        // streams while preserving audit/history references.
         await FirebaseFirestore.instance
             .collection('users')
             .doc(job.entityId)
-            .update({
+            .set({
           'is_deleted': true,
-          'deleted_at': FieldValue.serverTimestamp()
-        });
+          'deleted_at': FieldValue.serverTimestamp(),
+          'updatedAt': FieldValue.serverTimestamp(),
+          'updated_at': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+        return true;
+      case 'create':
+      case 'update':
+        final user = await _userDao.getUserById(job.entityId);
+        if (user == null) return true;
+        await _firestore.setUser(user);
         return true;
       default:
         return true;
@@ -1412,7 +1425,8 @@ class SyncService {
                 : localPost;
 
         if (post == null) return true;
-        final syncedPost = await _uploadPendingPostMedia(post);
+        final mediaSyncedPost = await _uploadPendingPostMedia(post);
+        final syncedPost = await _uploadPendingPostEvidence(mediaSyncedPost);
         await _firestore.setPost(syncedPost);
         await _fanoutModerationNotifications(
           post: syncedPost,
@@ -1427,6 +1441,27 @@ class SyncService {
         return true;
       case 'archive':
         await _firestore.archivePost(job.entityId);
+        return true;
+      case 'request_delete':
+        final payload = job.payloadJson;
+        final requesterId =
+            (payload['requester_id'] ?? payload['reporter_id']) as String?;
+        final postId = (payload['post_id'] as String?) ?? job.entityId;
+        if (requesterId == null || requesterId.trim().isEmpty) {
+          debugPrint(
+            '[SyncPost] Skipping delete request without requester: ${job.id}',
+          );
+          return true;
+        }
+        await _firestore.requestPostDeletion(
+          postId: postId,
+          requesterId: requesterId,
+          requestId: payload['request_id'] as String? ?? job.entityId,
+          reason: payload['reason'] as String? ?? 'Author deletion request',
+          requesterName: payload['requester_name'] as String?,
+          postTitle: payload['post_title'] as String?,
+          authorId: payload['author_id'] as String?,
+        );
         return true;
       case 'delete':
         await _firestore.deletePost(job.entityId);
@@ -2833,7 +2868,9 @@ class SyncService {
   bool _shouldNotifyOpportunityCandidate(RecommendedUser item) {
     final reasons = item.reasons.toSet();
     final hasSkill = reasons.contains('skill_match');
-    final hasFaculty = reasons.contains('faculty_match');
+    final hasFaculty = reasons.contains('faculty_match') ||
+        reasons.contains('required_faculty_match') ||
+        reasons.contains('skill_match_other_faculty');
     final hasProgram = reasons.contains('program_match');
     final matchScore = item.scoreBreakdown['match_score'] ?? 0.0;
     final opportunityFit = item.scoreBreakdown['opportunity_fit'] ?? 0.0;
@@ -2859,7 +2896,8 @@ class SyncService {
       return 'Your program aligns with this opportunity. '
           'Confidence ${(item.score * 100).round()}%.';
     }
-    if (item.reasons.contains('faculty_match')) {
+    if (item.reasons.contains('faculty_match') ||
+        item.reasons.contains('required_faculty_match')) {
       return 'Your faculty aligns with this opportunity. '
           'Confidence ${(item.score * 100).round()}%.';
     }
@@ -2920,7 +2958,12 @@ class SyncService {
         extra: {
           'post_id': post.id,
           'match_score': item.score,
+          'qualification_fit':
+              item.scoreBreakdown['opportunity_fit'] ?? item.score,
           'confidence_percent': (item.score * 100).round(),
+          'qualification_percent':
+              ((item.scoreBreakdown['opportunity_fit'] ?? item.score) * 100)
+                  .round(),
           'matched_skills': item.matchedSkills,
           'reasons': item.reasons,
         },
@@ -4333,6 +4376,71 @@ class SyncService {
     return syncedPost;
   }
 
+  Future<PostModel> _uploadPendingPostEvidence(PostModel post) async {
+    final answer = post.ownershipAnswers[_ownershipEvidenceFilesQuestion];
+    if (answer == null || answer.trim().isEmpty) {
+      return post;
+    }
+
+    final lines = answer
+        .split('\n')
+        .map((line) => line.trim())
+        .where((line) => line.isNotEmpty)
+        .toList();
+    if (lines.isEmpty) {
+      return post;
+    }
+
+    final resolvedLines = <String>[];
+    var changed = false;
+    for (final line in lines) {
+      final separator = line.indexOf(': ');
+      final name = separator > 0 ? line.substring(0, separator).trim() : '';
+      final source =
+          separator > 0 ? line.substring(separator + 2).trim() : line;
+      if (!isLocalMediaPath(source)) {
+        resolvedLines.add(line);
+        continue;
+      }
+
+      if (!_cloudinary.isConfigured) {
+        throw Exception('Cloudinary is not configured for evidence sync.');
+      }
+
+      final localPath = source.startsWith('file://')
+          ? Uri.parse(source).toFilePath()
+          : source;
+      final file = File(localPath);
+      if (!await file.exists()) {
+        throw Exception('Pending evidence file is missing: $source');
+      }
+
+      final uploadedUrl = await _cloudinary.uploadFile(
+        file,
+        folder: 'startrack/ownership_evidence',
+      );
+      final displayName =
+          name.isEmpty ? file.path.split(Platform.pathSeparator).last : name;
+      resolvedLines.add('$displayName: $uploadedUrl');
+      changed = true;
+
+      await file.delete().catchError((_) => file);
+    }
+
+    if (!changed) {
+      return post;
+    }
+
+    final updatedAnswers = Map<String, String>.from(post.ownershipAnswers)
+      ..[_ownershipEvidenceFilesQuestion] = resolvedLines.join('\n');
+    final syncedPost = post.copyWith(
+      ownershipAnswers: updatedAnswers,
+      updatedAt: DateTime.now(),
+    );
+    await _postDao.updatePost(syncedPost);
+    return syncedPost;
+  }
+
   /// Returns sync health as a map for the engineering metrics panel.
   Future<Map<String, dynamic>> getSyncMetrics() async {
     final pending = await _queueDao.getPendingCount();
@@ -4441,10 +4549,9 @@ class SyncService {
 
     final normalizedPayload = <String, dynamic>{
       ...payload,
-      'user_id':
-          (payloadUserId != null && payloadUserId.isNotEmpty)
-              ? payloadUserId
-              : currentUid,
+      'user_id': (payloadUserId != null && payloadUserId.isNotEmpty)
+          ? payloadUserId
+          : currentUid,
     };
 
     await FirebaseFirestore.instance
@@ -4454,6 +4561,55 @@ class SyncService {
       ...normalizedPayload,
       'server_ts': FieldValue.serverTimestamp(),
     }, SetOptions(merge: true));
+
+    return true;
+  }
+
+  Future<bool> _syncLecturerStudentRating(SyncJob job) async {
+    if (job.operation == 'delete') {
+      return true;
+    }
+
+    final payload = <String, dynamic>{...job.payloadJson};
+    payload['id'] = (payload['id']?.toString().trim().isNotEmpty ?? false)
+        ? payload['id'].toString().trim()
+        : job.entityId;
+    final rating = LecturerStudentRatingModel.fromJson(payload);
+    if (rating.lecturerId.isEmpty ||
+        rating.studentId.isEmpty ||
+        rating.stars <= 0) {
+      return true;
+    }
+    await _firestore.setLecturerStudentRating(rating);
+    return true;
+  }
+
+  Future<bool> _syncActivityLog(SyncJob job) async {
+    if (job.operation == 'delete') {
+      return true;
+    }
+
+    final payload = <String, dynamic>{...job.payloadJson};
+    final docId = (payload['id']?.toString().trim().isNotEmpty ?? false)
+        ? payload['id'].toString().trim()
+        : job.entityId;
+    if (docId.isEmpty) {
+      return true;
+    }
+
+    final metadata = payload['metadata'];
+    if (metadata is! Map<String, dynamic>) {
+      payload['metadata'] = const <String, dynamic>{};
+    }
+
+    await FirebaseFirestore.instance.collection('activity_logs').doc(docId).set(
+      {
+        ...payload,
+        'id': docId,
+        'server_ts': FieldValue.serverTimestamp(),
+      },
+      SetOptions(merge: true),
+    );
 
     return true;
   }

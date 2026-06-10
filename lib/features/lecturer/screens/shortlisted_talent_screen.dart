@@ -1,4 +1,4 @@
-﻿// lib/features/lecturer/screens/shortlisted_talent_screen.dart
+// lib/features/lecturer/screens/shortlisted_talent_screen.dart
 //
 // MUST StarTrack — Shortlisted Talent
 //
@@ -20,7 +20,6 @@ import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../../../core/constants/app_colors.dart';
-import '../../../core/constants/app_dimensions.dart';
 import '../../../core/di/injection_container.dart';
 import '../../../core/router/route_names.dart';
 import '../../../data/local/dao/post_dao.dart';
@@ -29,19 +28,14 @@ import '../../../data/local/dao/recommendation_log_dao.dart';
 import '../../../data/models/post_model.dart';
 import '../../../data/remote/recommender_service.dart';
 import '../../auth/bloc/auth_cubit.dart';
-import '../../shared/widgets/settings_drawer.dart';
-
-const Color _lecturerCardBlue = AppColors.primary;
-const Color _lecturerCardBlueDeep = AppColors.institutionalBlue;
-const Color _lecturerButtonGreen = AppColors.mustGreen;
 
 // ── Data models ───────────────────────────────────────────────────────────────
 
 class _OppWithRanking {
   final PostModel opportunity;
-  final List<RecommendedUser> topMatch;    // score >= 0.65
-  final List<RecommendedUser> goodMatch;   // score >= 0.35
-  final List<RecommendedUser> other;       // score < 0.35
+  final List<RecommendedUser> topMatch;
+  final List<RecommendedUser> goodMatch;
+  final List<RecommendedUser> other;
 
   const _OppWithRanking({
     required this.opportunity,
@@ -65,7 +59,7 @@ class ShortlistedTalentScreen extends StatefulWidget {
 
 class _ShortlistedTalentScreenState extends State<ShortlistedTalentScreen> {
   late Future<List<_OppWithRanking>> _future;
-  String? _selectedOppId; // null = all
+  String? _selectedOppId;
 
   @override
   void initState() {
@@ -89,8 +83,7 @@ class _ShortlistedTalentScreenState extends State<ShortlistedTalentScreen> {
     final logEntries = <RecommendationLogEntry>[];
 
     for (final opp in opps) {
-      final applicants =
-          await sl<PostJoinDao>().getApplicantsForPost(opp.id);
+      final applicants = await sl<PostJoinDao>().getApplicantsForPost(opp.id);
       if (applicants.isEmpty) {
         results.add(_OppWithRanking(
           opportunity: opp,
@@ -126,7 +119,6 @@ class _ShortlistedTalentScreenState extends State<ShortlistedTalentScreen> {
       ));
     }
 
-    // Log all ranked applicants (fire-and-forget)
     if (logEntries.isNotEmpty) {
       sl<RecommendationLogDao>().insertBatch(logEntries).ignore();
     }
@@ -139,31 +131,8 @@ class _ShortlistedTalentScreenState extends State<ShortlistedTalentScreen> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return Scaffold(
-      endDrawer: const SettingsDrawer(),
-      backgroundColor: isDark ? AppColors.backgroundDark : const Color(0xFFEAF0FF),
-      appBar: AppBar(
-        backgroundColor: AppColors.primary,
-        foregroundColor: Colors.white,
-        elevation: 0,
-        title: Text(
-          'Shortlisted Talent',
-          style: GoogleFonts.sora(fontWeight: FontWeight.w700, color: Colors.white),
-        ),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.refresh_rounded),
-            tooltip: 'Refresh rankings',
-            onPressed: () => setState(() => _future = _loadAll()),
-          ),
-          Builder(
-            builder: (ctx) => IconButton(
-              icon: const Icon(Icons.menu_rounded),
-              tooltip: 'Settings',
-              onPressed: () => Scaffold.of(ctx).openEndDrawer(),
-            ),
-          ),
-        ],
-      ),
+      backgroundColor:
+          isDark ? AppColors.backgroundDark : const Color(0xFFF0F4FF),
       body: FutureBuilder<List<_OppWithRanking>>(
         future: _future,
         builder: (context, snapshot) {
@@ -174,22 +143,87 @@ class _ShortlistedTalentScreenState extends State<ShortlistedTalentScreen> {
             return _ErrorView(error: snapshot.error.toString());
           }
           final data = snapshot.data ?? [];
-          if (data.isEmpty) {
-            return _EmptyView(isDark: isDark);
-          }
 
-          // Filter selector
-          final opps = data.map((d) => d.opportunity).toList();
-
-          return Column(
-            children: [
-              _OppFilterBar(
-                opportunities: opps,
-                selectedId: _selectedOppId,
-                onSelect: (id) => setState(() => _selectedOppId = id),
+          return CustomScrollView(
+            slivers: [
+              // ── Gradient SliverAppBar ────────────────────────────────────
+              SliverAppBar(
+                pinned: true,
+                expandedHeight: 110,
+                backgroundColor: const Color(0xFF072FA8),
+                foregroundColor: Colors.white,
+                elevation: 0,
+                actions: [
+                  IconButton(
+                    icon: const Icon(Icons.refresh_rounded),
+                    tooltip: 'Refresh',
+                    onPressed: () => setState(() => _future = _loadAll()),
+                  ),
+                ],
+                flexibleSpace: FlexibleSpaceBar(
+                  background: Container(
+                    decoration: const BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [
+                          Color(0xFF072FA8),
+                          Color(0xFF1D4ED8),
+                          Color(0xFF3B82F6),
+                        ],
+                      ),
+                    ),
+                    child: SafeArea(
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.end,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'SHORTLISTED TALENT',
+                              style: GoogleFonts.plusJakartaSans(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w700,
+                                color: Colors.white60,
+                                letterSpacing: 1.4,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              'AI-Ranked Applicants',
+                              style: GoogleFonts.spaceGrotesk(
+                                fontSize: 20,
+                                fontWeight: FontWeight.w800,
+                                color: Colors.white,
+                                letterSpacing: -0.3,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
               ),
-              Expanded(
-                child: _RankingList(
+
+              // ── Empty state ──────────────────────────────────────────────
+              if (data.isEmpty)
+                SliverFillRemaining(
+                  child: _EmptyView(isDark: isDark),
+                )
+              else ...[
+                // ── Filter bar ─────────────────────────────────────────────
+                SliverToBoxAdapter(
+                  child: _OppFilterBar(
+                    opportunities: data.map((d) => d.opportunity).toList(),
+                    selectedId: _selectedOppId,
+                    onSelect: (id) => setState(() => _selectedOppId = id),
+                  ),
+                ),
+
+                // ── Ranked tiers ───────────────────────────────────────────
+                _RankingSliver(
                   data: _selectedOppId == null
                       ? data
                       : data
@@ -197,7 +231,7 @@ class _ShortlistedTalentScreenState extends State<ShortlistedTalentScreen> {
                           .toList(),
                   isDark: isDark,
                 ),
-              ),
+              ],
             ],
           );
         },
@@ -221,20 +255,19 @@ class _OppFilterBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      height: 44,
-      margin: const EdgeInsets.symmetric(vertical: 8),
+    return SizedBox(
+      height: 48,
       child: ListView(
         scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 16),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
         children: [
-          _FilterChip(
+          _FilterPill(
             label: 'All',
             selected: selectedId == null,
             onTap: () => onSelect(null),
           ),
           ...opportunities.map(
-            (o) => _FilterChip(
+            (o) => _FilterPill(
               label: o.title,
               selected: selectedId == o.id,
               onTap: () => onSelect(o.id),
@@ -246,12 +279,12 @@ class _OppFilterBar extends StatelessWidget {
   }
 }
 
-class _FilterChip extends StatelessWidget {
+class _FilterPill extends StatelessWidget {
   final String label;
   final bool selected;
   final VoidCallback onTap;
 
-  const _FilterChip({
+  const _FilterPill({
     required this.label,
     required this.selected,
     required this.onTap,
@@ -264,12 +297,16 @@ class _FilterChip extends StatelessWidget {
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 180),
         margin: const EdgeInsets.only(right: 8),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
         decoration: BoxDecoration(
-          color: selected ? _lecturerButtonGreen : AppColors.primary.withValues(alpha: 0.08),
+          color: selected
+              ? AppColors.mustGreen
+              : AppColors.primary.withValues(alpha: 0.08),
           borderRadius: BorderRadius.circular(20),
           border: Border.all(
-            color: selected ? _lecturerButtonGreen : AppColors.primary.withValues(alpha: 0.30),
+            color: selected
+                ? AppColors.mustGreen
+                : AppColors.primary.withValues(alpha: 0.25),
           ),
         ),
         child: Text(
@@ -287,98 +324,76 @@ class _FilterChip extends StatelessWidget {
   }
 }
 
-// ── Ranking list ──────────────────────────────────────────────────────────────
+// ── Ranking sliver ────────────────────────────────────────────────────────────
 
-class _RankingList extends StatelessWidget {
+class _RankingSliver extends StatelessWidget {
   final List<_OppWithRanking> data;
   final bool isDark;
 
-  const _RankingList({required this.data, required this.isDark});
+  const _RankingSliver({required this.data, required this.isDark});
 
   @override
   Widget build(BuildContext context) {
-    return CustomScrollView(
-      slivers: [
-        for (final opp in data) ...[
-          // Opportunity header
-          SliverToBoxAdapter(
-            child: _OppHeader(opp: opp, isDark: isDark),
+    final children = <Widget>[];
+
+    for (final opp in data) {
+      children.add(_OppHeader(opp: opp, isDark: isDark));
+
+      if (opp.topMatch.isNotEmpty) {
+        children.add(_TierLabel(
+          label: 'Top Match',
+          color: AppColors.success,
+          icon: Icons.star_rounded,
+          count: opp.topMatch.length,
+        ));
+        for (final rec in opp.topMatch) {
+          children
+              .add(_ApplicantCard(rec: rec, tier: _Tier.top, isDark: isDark));
+        }
+      }
+
+      if (opp.goodMatch.isNotEmpty) {
+        children.add(_TierLabel(
+          label: 'Good Match',
+          color: AppColors.primary,
+          icon: Icons.check_circle_outline_rounded,
+          count: opp.goodMatch.length,
+        ));
+        for (final rec in opp.goodMatch) {
+          children
+              .add(_ApplicantCard(rec: rec, tier: _Tier.good, isDark: isDark));
+        }
+      }
+
+      if (opp.other.isNotEmpty) {
+        children
+            .add(_CollapsibleOtherSection(items: opp.other, isDark: isDark));
+      }
+
+      if (opp.total == 0) {
+        children.add(Padding(
+          padding: const EdgeInsets.fromLTRB(20, 6, 16, 12),
+          child: Text(
+            'No applicants yet',
+            style: GoogleFonts.plusJakartaSans(
+              fontSize: 13,
+              color: AppColors.textSecondaryLight,
+              fontStyle: FontStyle.italic,
+            ),
           ),
+        ));
+      }
 
-          // Top Match tier
-          if (opp.topMatch.isNotEmpty) ...[
-            SliverToBoxAdapter(
-              child: _TierLabel(
-                label: 'Top Match',
-                color: AppColors.success,
-                icon: Icons.star_rounded,
-                count: opp.topMatch.length,
-              ),
-            ),
-            SliverList(
-              delegate: SliverChildBuilderDelegate(
-                (_, i) => _ApplicantTile(
-                  rec: opp.topMatch[i],
-                  tier: _Tier.top,
-                  isDark: isDark,
-                ),
-                childCount: opp.topMatch.length,
-              ),
-            ),
-          ],
+      children.add(const SizedBox(height: 8));
+    }
 
-          // Good Match tier
-          if (opp.goodMatch.isNotEmpty) ...[
-            SliverToBoxAdapter(
-              child: _TierLabel(
-                label: 'Good Match',
-                color: AppColors.primary,
-                icon: Icons.check_circle_outline_rounded,
-                count: opp.goodMatch.length,
-              ),
-            ),
-            SliverList(
-              delegate: SliverChildBuilderDelegate(
-                (_, i) => _ApplicantTile(
-                  rec: opp.goodMatch[i],
-                  tier: _Tier.good,
-                  isDark: isDark,
-                ),
-                childCount: opp.goodMatch.length,
-              ),
-            ),
-          ],
+    children.add(const SizedBox(height: 32));
 
-          // Other tier (collapsed by default)
-          if (opp.other.isNotEmpty)
-            SliverToBoxAdapter(
-              child: _CollapsibleOther(
-                items: opp.other,
-                isDark: isDark,
-              ),
-            ),
-
-          // Empty state for this opportunity
-          if (opp.total == 0)
-            SliverToBoxAdapter(
-              child: Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                child: Text(
-                  'No applicants yet',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 13,
-                    color: AppColors.textSecondaryLight,
-                    fontStyle: FontStyle.italic,
-                  ),
-                ),
-              ),
-            ),
-
-          const SliverToBoxAdapter(child: SizedBox(height: 8)),
-        ],
-        const SliverToBoxAdapter(child: SizedBox(height: 32)),
-      ],
+    return SliverList(
+      delegate: SliverChildBuilderDelegate(
+        (_, i) => children[i],
+        childCount: children.length,
+      ),
     );
   }
 }
@@ -400,10 +415,16 @@ class _OppHeader extends StatelessWidget {
         gradient: const LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [_lecturerCardBlueDeep, _lecturerCardBlue],
+          colors: [Color(0xFF072FA8), Color(0xFF1D4ED8)],
         ),
-        borderRadius: BorderRadius.circular(AppDimensions.radiusMd),
-        border: Border.all(color: AppColors.primaryDark),
+        borderRadius: BorderRadius.circular(14),
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.primary.withValues(alpha: 0.25),
+            blurRadius: 14,
+            offset: const Offset(0, 4),
+          ),
+        ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -413,20 +434,17 @@ class _OppHeader extends StatelessWidget {
               Container(
                 padding: const EdgeInsets.all(7),
                 decoration: BoxDecoration(
-                  color: AppColors.roleLecturer.withValues(alpha: 0.12),
+                  color: Colors.white.withValues(alpha: 0.14),
                   borderRadius: BorderRadius.circular(8),
                 ),
-                child: const Icon(
-                  Icons.campaign_rounded,
-                  color: Colors.white,
-                  size: 18,
-                ),
+                child: const Icon(Icons.campaign_rounded,
+                    color: Colors.white, size: 18),
               ),
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
                   opp.opportunity.title,
-                  style: GoogleFonts.sora(
+                  style: GoogleFonts.spaceGrotesk(
                     fontSize: 14,
                     fontWeight: FontWeight.w700,
                     color: Colors.white,
@@ -434,17 +452,16 @@ class _OppHeader extends StatelessWidget {
                 ),
               ),
               Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
-                  color: _lecturerButtonGreen,
+                  color: AppColors.mustGreen,
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: Text(
                   '${opp.total} applicant${opp.total == 1 ? '' : 's'}',
                   style: GoogleFonts.plusJakartaSans(
                     fontSize: 11,
-                    fontWeight: FontWeight.w600,
+                    fontWeight: FontWeight.w700,
                     color: Colors.white,
                   ),
                 ),
@@ -465,7 +482,7 @@ class _OppHeader extends StatelessWidget {
   }
 }
 
-// ── Visual match bar showing tier proportions ─────────────────────────────────
+// ── Visual match bar ──────────────────────────────────────────────────────────
 
 class _MatchBar extends StatelessWidget {
   final int topCount;
@@ -505,7 +522,7 @@ class _MatchBar extends StatelessWidget {
                     Flexible(
                       flex: otherCount * 100 ~/ total,
                       child: Container(
-                        color: AppColors.textSecondaryLight.withValues(alpha: 0.3),
+                        color: Colors.white.withValues(alpha: 0.25),
                       ),
                     ),
                 ],
@@ -518,7 +535,7 @@ class _MatchBar extends StatelessWidget {
           '${topCount}T · ${goodCount}G · ${otherCount}O',
           style: GoogleFonts.plusJakartaSans(
             fontSize: 10,
-            color: AppColors.textSecondaryLight,
+            color: Colors.white70,
           ),
         ),
       ],
@@ -581,17 +598,18 @@ class _TierLabel extends StatelessWidget {
 
 // ── Collapsible "Other" section ───────────────────────────────────────────────
 
-class _CollapsibleOther extends StatefulWidget {
+class _CollapsibleOtherSection extends StatefulWidget {
   final List<RecommendedUser> items;
   final bool isDark;
 
-  const _CollapsibleOther({required this.items, required this.isDark});
+  const _CollapsibleOtherSection({required this.items, required this.isDark});
 
   @override
-  State<_CollapsibleOther> createState() => _CollapsibleOtherState();
+  State<_CollapsibleOtherSection> createState() =>
+      _CollapsibleOtherSectionState();
 }
 
-class _CollapsibleOtherState extends State<_CollapsibleOther> {
+class _CollapsibleOtherSectionState extends State<_CollapsibleOtherSection> {
   bool _expanded = false;
 
   @override
@@ -627,7 +645,7 @@ class _CollapsibleOtherState extends State<_CollapsibleOther> {
         ),
         if (_expanded)
           ...widget.items.map(
-            (r) => _ApplicantTile(
+            (r) => _ApplicantCard(
               rec: r,
               tier: _Tier.other,
               isDark: widget.isDark,
@@ -638,16 +656,16 @@ class _CollapsibleOtherState extends State<_CollapsibleOther> {
   }
 }
 
-// ── Applicant tile ────────────────────────────────────────────────────────────
+// ── Applicant card (ExpansionTile) ────────────────────────────────────────────
 
 enum _Tier { top, good, other }
 
-class _ApplicantTile extends StatelessWidget {
+class _ApplicantCard extends StatelessWidget {
   final RecommendedUser rec;
   final _Tier tier;
   final bool isDark;
 
-  const _ApplicantTile({
+  const _ApplicantCard({
     required this.rec,
     required this.tier,
     required this.isDark,
@@ -663,130 +681,226 @@ class _ApplicantTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final user = rec.user;
     final profile = user.profile;
+    final name = user.displayName?.trim().isNotEmpty == true
+        ? user.displayName!.trim()
+        : user.email;
+    final initials = name.isNotEmpty ? name[0].toUpperCase() : '?';
+    final fitPct = (rec.score * 100).round();
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      child: Material(
-        color: _lecturerCardBlue,
-        borderRadius: BorderRadius.circular(AppDimensions.radiusMd),
-        child: InkWell(
-          onTap: () => context.push(
-            RouteNames.profile.replaceFirst(':userId', user.id),
+      child: Container(
+        decoration: BoxDecoration(
+          color: isDark ? AppColors.surfaceDark : Colors.white,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: _tierColor.withValues(alpha: isDark ? 0.35 : 0.20),
           ),
-          borderRadius: BorderRadius.circular(AppDimensions.radiusMd),
-          child: Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(AppDimensions.radiusMd),
-              border: Border.all(color: AppColors.primaryDark),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: isDark ? 0.15 : 0.04),
+              blurRadius: 8,
+              offset: const Offset(0, 2),
             ),
+          ],
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(14),
+          child: IntrinsicHeight(
             child: Row(
               children: [
                 // Tier accent bar
-                Container(
-                  width: 3,
-                  height: 48,
-                  decoration: BoxDecoration(
-                    color: _tierColor,
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-                const SizedBox(width: 10),
-
-                // Avatar
-                CircleAvatar(
-                  radius: 20,
-                  backgroundColor: AppColors.primaryTint10,
-                  backgroundImage: user.photoUrl != null
-                      ? NetworkImage(user.photoUrl!)
-                      : null,
-                  child: user.photoUrl == null
-                      ? Text(
-                          (user.displayName ?? user.email)
-                                  .substring(0, 1)
-                                  .toUpperCase(),
-                          style: GoogleFonts.plusJakartaSans(
-                            fontWeight: FontWeight.w700,
-                            color: Colors.white,
-                          ),
-                        )
-                      : null,
-                ),
-                const SizedBox(width: 10),
-
-                // Info
+                Container(width: 4, color: _tierColor),
+                // ExpansionTile
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        user.displayName ?? user.email,
+                  child: Theme(
+                    data: Theme.of(context)
+                        .copyWith(dividerColor: Colors.transparent),
+                    child: ExpansionTile(
+                      shape: const Border(),
+                      collapsedShape: const Border(),
+                      tilePadding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 4),
+                      childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                      leading: CircleAvatar(
+                        radius: 20,
+                        backgroundColor: AppColors.primary,
+                        backgroundImage: user.photoUrl != null &&
+                                user.photoUrl!.trim().isNotEmpty
+                            ? NetworkImage(user.photoUrl!.trim())
+                            : null,
+                        child: user.photoUrl == null ||
+                                user.photoUrl!.trim().isEmpty
+                            ? Text(
+                                initials,
+                                style: GoogleFonts.plusJakartaSans(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 13,
+                                ),
+                              )
+                            : null,
+                      ),
+                      title: Text(
+                        name,
                         style: GoogleFonts.plusJakartaSans(
                           fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: Colors.white,
+                          fontWeight: FontWeight.w700,
+                          color: isDark
+                              ? AppColors.textPrimaryDark
+                              : AppColors.textPrimaryLight,
                         ),
                       ),
-                      if (profile?.programName != null || profile?.faculty != null)
-                        Text(
-                          profile?.programName ?? profile?.faculty ?? '',
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 11,
-                            color: Colors.white70,
-                          ),
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      if (rec.matchedSkills.isNotEmpty) ...[
-                        const SizedBox(height: 4),
-                        Wrap(
-                          spacing: 4,
-                          children: rec.matchedSkills.take(3).map((s) {
-                            return Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 6, vertical: 1),
-                              decoration: BoxDecoration(
-                                color: Colors.white.withValues(alpha: 0.14),
-                                borderRadius: BorderRadius.circular(10),
+                      subtitle: profile?.programName != null ||
+                              profile?.faculty != null
+                          ? Text(
+                              profile?.programName ?? profile?.faculty ?? '',
+                              style: GoogleFonts.plusJakartaSans(
+                                fontSize: 11,
+                                color: isDark
+                                    ? AppColors.textSecondaryDark
+                                    : AppColors.textSecondaryLight,
                               ),
-                              child: Text(
-                                s,
-                                style: GoogleFonts.plusJakartaSans(
-                                  fontSize: 9,
-                                  fontWeight: FontWeight.w600,
-                                  color: Colors.white,
+                              overflow: TextOverflow.ellipsis,
+                            )
+                          : null,
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 7, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: _tierColor.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(
+                                  color: _tierColor.withValues(alpha: 0.30)),
+                            ),
+                            child: Text(
+                              '$fitPct%',
+                              style: GoogleFonts.plusJakartaSans(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w800,
+                                color: _tierColor,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Icon(
+                            Icons.expand_more_rounded,
+                            size: 18,
+                            color: isDark
+                                ? AppColors.textSecondaryDark
+                                : AppColors.textSecondaryLight,
+                          ),
+                        ],
+                      ),
+                      children: [
+                        const Divider(height: 1),
+                        const SizedBox(height: 10),
+                        // Matched skills
+                        if (rec.matchedSkills.isNotEmpty) ...[
+                          Row(
+                            children: [
+                              const Icon(Icons.auto_awesome_rounded,
+                                  size: 12, color: AppColors.mustGreen),
+                              const SizedBox(width: 4),
+                              Expanded(
+                                child: Wrap(
+                                  spacing: 6,
+                                  runSpacing: 4,
+                                  children: rec.matchedSkills
+                                      .take(4)
+                                      .map(
+                                        (s) => Container(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 7, vertical: 2),
+                                          decoration: BoxDecoration(
+                                            color: AppColors.mustGreen
+                                                .withValues(alpha: 0.10),
+                                            borderRadius:
+                                                BorderRadius.circular(10),
+                                            border: Border.all(
+                                                color: AppColors.mustGreen
+                                                    .withValues(alpha: 0.25)),
+                                          ),
+                                          child: Text(
+                                            s,
+                                            style: GoogleFonts.plusJakartaSans(
+                                              fontSize: 10,
+                                              fontWeight: FontWeight.w600,
+                                              color: AppColors.mustGreenDark,
+                                            ),
+                                          ),
+                                        ),
+                                      )
+                                      .toList(),
                                 ),
                               ),
-                            );
-                          }).toList(),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                        ],
+                        // Action buttons
+                        Row(
+                          children: [
+                            Expanded(
+                              child: OutlinedButton.icon(
+                                onPressed: () => context.push(
+                                  RouteNames.authorPortfolio
+                                      .replaceFirst(':userId', user.id),
+                                ),
+                                icon: const Icon(Icons.open_in_new_rounded,
+                                    size: 14),
+                                label: const Text('Portfolio'),
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: AppColors.primary,
+                                  side: BorderSide(
+                                      color: AppColors.primary
+                                          .withValues(alpha: 0.55)),
+                                  padding:
+                                      const EdgeInsets.symmetric(vertical: 8),
+                                  textStyle: GoogleFonts.plusJakartaSans(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700),
+                                  shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(10)),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: FilledButton.icon(
+                                onPressed: () => context.push(
+                                  '/chat/${user.id}',
+                                  extra: {
+                                    'peerName': user.displayName ?? user.email,
+                                    'peerPhotoUrl': user.photoUrl,
+                                    'isPeerLecturer': false,
+                                  },
+                                ),
+                                icon: const Icon(
+                                    Icons.chat_bubble_outline_rounded,
+                                    size: 14),
+                                label: const Text('Message'),
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: AppColors.mustGreen,
+                                  foregroundColor: Colors.white,
+                                  padding:
+                                      const EdgeInsets.symmetric(vertical: 8),
+                                  textStyle: GoogleFonts.plusJakartaSans(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700),
+                                  shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(10)),
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ],
-                    ],
-                  ),
-                ),
-
-                // AI score badge
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 8, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: _lecturerButtonGreen,
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Text(
-                        '${(rec.score * 100).round()}%',
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w800,
-                          color: Colors.white,
-                        ),
-                      ),
                     ),
-                    const SizedBox(height: 4),
-                    const Icon(Icons.chevron_right, size: 16, color: Colors.white70),
-                  ],
+                  ),
                 ),
               ],
             ),
@@ -811,15 +925,22 @@ class _EmptyView extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
-              Icons.campaign_outlined,
-              size: 64,
-              color: AppColors.textSecondaryLight.withValues(alpha: 0.4),
+            Container(
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                color: AppColors.primary.withValues(alpha: 0.08),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(
+                Icons.campaign_outlined,
+                size: 40,
+                color: AppColors.primary.withValues(alpha: 0.45),
+              ),
             ),
             const SizedBox(height: 16),
             Text(
               'No active opportunities',
-              style: GoogleFonts.plusJakartaSans(
+              style: GoogleFonts.spaceGrotesk(
                 fontSize: 16,
                 fontWeight: FontWeight.w700,
                 color: isDark
@@ -864,4 +985,3 @@ class _ErrorView extends StatelessWidget {
     );
   }
 }
-

@@ -50,7 +50,10 @@ class StudentExperienceOverlay extends StatelessWidget {
             final isChatbotRoute = path.startsWith(RouteNames.chatbot);
             final showTools =
                 _supportsAppTools(authState, path) && !isChatbotRoute;
-            final showMenu = showTools && path != RouteNames.home;
+            final showMenu = showTools &&
+                path != RouteNames.home &&
+                path != RouteNames.notifications &&
+                !path.startsWith(RouteNames.adminDashboard);
             final showAssistant = showTools;
 
             return Scaffold(
@@ -75,26 +78,16 @@ class _FloatingMenuButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final top = MediaQuery.of(context).padding.top + 8;
+    final top = MediaQuery.of(context).padding.top + 2;
     return Positioned(
       top: top,
-      right: 12,
+      right: 20,
       child: Builder(
         builder: (buttonContext) {
-          return Semantics(
-            button: true,
-            label: 'Open menu',
-            child: Material(
-              color: Theme.of(context).colorScheme.surface,
-              elevation: 8,
-              shadowColor: Colors.black.withValues(alpha: 0.18),
-              shape: const CircleBorder(),
-              child: IconButton(
-                icon: const Icon(Icons.menu_rounded),
-                color: AppColors.primary,
-                onPressed: () => Scaffold.of(buttonContext).openEndDrawer(),
-              ),
-            ),
+          return IconButton(
+            icon: const Icon(Icons.menu_rounded),
+            color: AppColors.primary,
+            onPressed: () => Scaffold.of(buttonContext).openEndDrawer(),
           );
         },
       ),

@@ -292,6 +292,20 @@ class DatabaseHelper {
       debugPrint(
           '✅ Database v13 migration complete: collaboration request viewed tracking added');
     }
+    if (oldVersion < 15) {
+      await _ensureLecturerStudentRatingsSchema(db);
+      debugPrint(
+          'Database v15 migration complete: lecturer student ratings created');
+    }
+    if (oldVersion < 16) {
+      await _ensureStudentRankSnapshotsSchema(db);
+      debugPrint(
+          'Database v16 migration complete: student rank snapshots created');
+    }
+    if (oldVersion < 17) {
+      await _ensureProfileEventsSchema(db);
+      debugPrint('Database v17 migration complete: profile_events table created');
+    }
   }
 
   Future<void> _onOpen(Database db) async {
@@ -299,6 +313,42 @@ class DatabaseHelper {
     await _ensureGroupSchema(db);
     await _ensurePostOfflineSaveSchema(db);
     await _ensureAiReviewSchema(db);
+    await _ensureLecturerStudentRatingsSchema(db);
+    await _ensureStudentRankSnapshotsSchema(db);
+    await _ensureProfileEventsSchema(db);
+  }
+
+  Future<void> _ensureProfileEventsSchema(Database db) async {
+    await db.execute(DatabaseSchema.createProfileEvents);
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_profile_events_user ON ${DatabaseSchema.tableProfileEvents}(user_id)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_profile_events_created ON ${DatabaseSchema.tableProfileEvents}(created_at DESC)',
+    );
+  }
+
+  Future<void> _ensureStudentRankSnapshotsSchema(Database db) async {
+    await db.execute(DatabaseSchema.createStudentRankSnapshots);
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_student_rank_snapshots_user_day ON ${DatabaseSchema.tableStudentRankSnapshots}(user_id, day ASC)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_student_rank_snapshots_range ON ${DatabaseSchema.tableStudentRankSnapshots}(time_range, calculated_at DESC)',
+    );
+  }
+
+  Future<void> _ensureLecturerStudentRatingsSchema(Database db) async {
+    await db.execute(DatabaseSchema.createLecturerStudentRatings);
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_lecturer_student_ratings_lecturer ON ${DatabaseSchema.tableLecturerStudentRatings}(lecturer_id)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_lecturer_student_ratings_student ON ${DatabaseSchema.tableLecturerStudentRatings}(student_id)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_lecturer_student_ratings_updated ON ${DatabaseSchema.tableLecturerStudentRatings}(updated_at DESC)',
+    );
   }
 
   Future<void> _ensureAiReviewSchema(Database db) async {
@@ -413,6 +463,8 @@ class DatabaseHelper {
       for (final table in [
         DatabaseSchema.tableActivityLogs,
         DatabaseSchema.tableAchievements,
+        DatabaseSchema.tableStudentRankSnapshots,
+        DatabaseSchema.tableLecturerStudentRatings,
         DatabaseSchema.tableDraftPosts,
         DatabaseSchema.tableSearchHistory,
         DatabaseSchema.tableDeviceTokens,
